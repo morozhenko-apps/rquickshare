@@ -3,7 +3,7 @@
 
 > **Real Pixel hardware acceptance and measured pre/post timeline (2026-10-25):** [consolidated field measurements](native-pixel-kde-field-measurements-2026-10-25.md). The MODE B plan below documents intended and executed source coverage; the field report is the definitive dated record for `local_cancel_flushed`, `local_cancel_peer_eof`, 394ms EOF delta, installed package digests and gates still open.
 
-Date: 2026-10-25. Priority: P0. [Issue #25](https://github.com/morozhenko-apps/rquickshare/issues/25). Related: [#23](https://github.com/morozhenko-apps/rquickshare/issues/23), [#18](https://github.com/morozhenko-apps/rquickshare/issues/18). Source baseline: `af951088` installed on Alcotester. Candidate implementation HEAD at document creation: `b00471ef`, **not installed or hardware accepted**.
+Date: 2026-10-25. Priority: P0. [Issue #25](https://github.com/morozhenko-apps/rquickshare/issues/25). Related: [#23](https://github.com/morozhenko-apps/rquickshare/issues/23), [#18](https://github.com/morozhenko-apps/rquickshare/issues/18). Source baseline: `af951088` installed on the test workstation. Candidate implementation HEAD at document creation: `b00471ef`, **not installed or hardware accepted**.
 
 ## Precise user evidence and root cause
 
@@ -81,7 +81,7 @@ N1: pre-encryption Cancel sends no fabricated control. N2: post-Finished Cancel 
 
 ## MODE B continuation plan: testable cancel ownership and failure boundaries (2026-10-25)
 
-**Environment:** ChatGPT remote GitHub connector, not an interactive session on Alcotester. Rust stable and known-flaky tests execute in GitHub Actions; no local user's terminal or installed binary is accessible. Current executable source `e876e7ef` has source-exact Preflight and GTK workflow success; in-person Pixel receiver-side Cancel behavior has NOT been retested. This section is a **MODE B test scope**, not an additional feature request.
+**Environment:** ChatGPT remote GitHub connector, not an interactive session on the test workstation. Rust stable and known-flaky tests execute in GitHub Actions; no local user's terminal or installed binary is accessible. Current executable source `e876e7ef` has source-exact Preflight and GTK workflow success; in-person Pixel receiver-side Cancel behavior has NOT been retested. This section is a **MODE B test scope**, not an additional feature request.
 
 ### Focused repository scan and exhaustive testable artifact inventory
 

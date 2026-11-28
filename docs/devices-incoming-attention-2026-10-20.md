@@ -127,7 +127,7 @@ Owner reported that newly inbound consent was not brought visibly into focus whe
 - [x] Source inspection and independent risk/rollback analysis.
 - [x] Documentation-first correction plan.
 - [x] Implemented single-target `incoming` action and scoped regression at source commit `ceaef98216bf68e7f70e30459ffd89d264bbacc9` (`native_desktop/src/panel/menu.rs` only).
-- [ ] Final Rust GTK format/Clippy and isolated widget tests on that source; no success claim: the connected GitHub interface does not expose workflow dispatch or direct list-runs, and the current execution environment has no Cargo/rustfmt or access to the operator's Alcotester terminal.
+- [ ] Final Rust GTK format/Clippy and isolated widget tests on that source; no success claim: the connected GitHub interface does not expose workflow dispatch or direct list-runs, and the current execution environment has no Cargo/rustfmt or access to the operator's the test workstation terminal.
 - [ ] Physical KDE/Pixel two-request focus/scroll acceptance; issue #13 remains OPEN.
 
 **Commit evidence:** docs plan `aa6b78920392b43e5276dc0800dd482006d9aafc`, executable and test `ceaef98216bf68e7f70e30459ffd89d264bbacc9`. Source-exact Rust build/test outcome is **UNVERIFIED**; never equate GitHub commit success or zero legacy commit statuses with a CI pass. The `native-gtk-ui.yml` push trigger covers `native_desktop/**` when GitHub Actions is actually enabled; only an actual run record can prove workflow admission and completion.
@@ -145,4 +145,4 @@ The operator's 2026-10-24 terminal output showed `dev` clean before `git pull --
 
 Two earlier runs `40037398158` and `40037518185` were confirmed `cancelled` during installation/toolchain/cache stages by the configured push concurrency; their test steps did not fail or run. Do not count those as red test evidence. The later documentation-only commits need no repeated test run for unchanged executable bytes. Exact-source Preflight result has **not** been independently verified by this checkpoint; Native GTK alone is not a general release acceptance.
 
-**Remaining:** physical small-monitor/long Devices list, two concurrent Pixel inbound requests, sender-specific focus/scroll, no consent/focus-steal regression, and actual package integration. Issue #13 stays OPEN until user acceptance. Do not claim CI-green source is already installed on Alcotester, or promote `master`.
+**Remaining:** physical small-monitor/long Devices list, two concurrent Pixel inbound requests, sender-specific focus/scroll, no consent/focus-steal regression, and actual package integration. Issue #13 stays OPEN until user acceptance. Do not claim CI-green source is already installed on the test workstation, or promote `master`.

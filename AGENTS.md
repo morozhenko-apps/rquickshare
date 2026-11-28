@@ -24,10 +24,78 @@ rQuickShare is a nearby-sharing client with explicit incoming consent. Treat pee
 
 `README.md` is written for users: motivation, functions, supported platforms, feedback and license. It must not expose personal machinery, internal hosting/bucket layout, unpublished platform promises, CI status, draft translations, cryptographic account custody or release timelines.
 
-Keep `docs/README.md` as a concise navigation page, `docs/product-direction.md` as a product contract, and `docs/active-backlog.md` as a short queue pointing to actual open Issues. Avoid dated diaries in active documents. Historic reports can remain in Git history and archived documents but must never be treated as the latest state or duplicated in entrypoints.
+Keep `docs/README.md` as a concise navigation page, `docs/product-direction.md` as a product contract, and `docs/active-backlog.md` as a short queue pointing to actual open Issues. Avoid dated diaries in active documents. Keep only necessary historical evidence with its canonical contract or in approved restricted storage. Earlier reports remain in Git history; do not duplicate them in entrypoints or move unnecessary content into archive folders.
 
 Accept bug reports and improvement requests through Issues, not unsolicited outside PRs. Preserve fork rights and upstream license notices.
 
 ## Completion
 
 Report what was changed, what was actually tested and what remains unverified. A CI trigger is a handoff point, not a reason to query it repeatedly.
+
+## Repository hygiene and publication rules
+
+These rules bind agents, contributors and automated processes. Preserve existing
+engineering, Mode A/Mode B, architecture, testing and release requirements.
+
+- One subject has one canonical document. Update its current contract and status
+  in place. Do not add session journals, intermediate reports, CI/run histories,
+  command transcripts or duplicate handoffs. Create a document only for a distinct
+  durable contract, decision or necessary instruction. Consolidate/remove obsolete
+  material after preserving decisions, open risks, necessary reproduction evidence
+  and live links/anchors; do not move unnecessary content into archive folders.
+- Issues are a product backlog: one concrete defect or missing capability, impact,
+  safe reproduction, expected/actual behavior, acceptance and current status.
+  Closed Issues retain the problem, concise result and material verification limits.
+  PRs describe the resulting change and relevant validation. Update only when the
+  result changes; close completed/obsolete operational work without hiding defects.
+- Never publish agent prompts/transcripts, owner operational requests, unnecessary
+  internal architecture discussions, raw terminal/diagnostic logs, repeated CI
+  histories, exhaustive commit/build lists or private maintenance/release procedures
+  in Issues, PRs, comments or other public material.
+- Review code/comments/config, documentation, Wiki, Issues, PRs, Discussions,
+  commit messages, release notes, CI logs/artifacts, screenshots and attachments.
+  Exclude personal machine/user names and paths, private addresses/device IDs,
+  private or unrelated projects, runner/server/storage topology, cloud resource
+  and account identifiers, credential names/custody details without a necessary
+  public integration purpose, secret values, PII, sensitive diagnostics and
+  instructions for exploiting unfixed vulnerabilities. Do not remove required
+  runtime configuration as a documentation cleanup.
+- Preserve public product URLs, supported platforms, necessary setup/development
+  instructions, authorship, licensing, useful contributions and upstream attribution.
+  Store necessary sensitive audit/operational evidence only in an approved private
+  security record or restricted storage. Never store secret values in Git, even
+  private Git. Keep only the smallest useful reproducibility evidence.
+- Before every commit or external update, inspect actual text, staged diff and
+  attachments for exposure, duplication, stale/unverified claims and unnecessary
+  infrastructure references. Stop spreading an actual exposure and notify the
+  owner without quoting secret values; identify required revocation/rotation.
+- Cleanup authority covers only verified owner-authored unnecessary material.
+  Preserve third-party reports, useful discussion and contributions; obtain separate
+  permission before deleting/rewriting them. Preserve necessary conclusions in
+  their canonical owner before removing comments, and retain referenced Issue IDs.
+- Check historical edits, Git history, old CI logs/artifacts and release notes
+  separately. Editing or closing current records does not erase old revisions,
+  clones, caches or notifications. Record inaccessible/remaining surfaces. Never
+  force-push, rewrite shared history or delete releases/tags without separate
+  authorization. Verify authorship and exact scope before any authorized deletion.
+- Hygiene never weakens implementation, tests/coverage, reproducibility, risk
+  analysis, known limitations, artifact integrity or release gates. Source checks,
+  compilation, tests, advisory results and actual runtime acceptance are separate
+  evidence; never report an unexecuted gate as passed.
+- Audit every applicable dependency stack, including runtime, development, tests,
+  build, packaging, deployment, CI and retained legacy tools. Use current advisories;
+  distinguish version matches from reachable product impact. Record dependency
+  paths, severity, fixed versions, upgrade risks and regression requirements in the
+  private security record. Apply scoped compatible fixes, update affected lockfiles
+  and re-audit; do not use blind upgrades, unjustified overrides or hidden findings.
+- Review architecture-relevant source risks and CI least privilege, Action pinning,
+  untrusted execution, secrets and artifact integrity. Do not add periodic workflows,
+  external services or automatic checks without authorization; never disable required
+  protections for a green result. Prefer controlled local review at least monthly,
+  before release, after material dependency/CI/architecture/security changes and on
+  relevant advisories. Review cadence does not authorize scheduled automation.
+- Keep dated scope, checked revisions, tools/versions, confirmed findings, fixes,
+  residuals, verification limits and next actions in the existing approved private
+  security record. Do not publish detailed audit findings or add a report per run.
+  Completion requires the applicable stable gates and explicit current/historical
+  coverage; disclose missing evidence and known flaky checks separately.

@@ -31,7 +31,7 @@ The previous rough estimate was **70–80% less manual work** with desktop acces
 | Cold discovery: foreground vs tray | 6 | Control app window and track FE2C scan/advertiser events | Trigger/share consistently and mark tap time | Real physical discoverability, first contact |
 | FEF3 periodic 30s vs 10s | 6 | Build debug variant, set runtime env and parse timed logs | Initiate matched test payload and mark sender events | Causal isolation from background scan duty cycle |
 | GATT slot0 deferred refresh enabled/disabled | Up to 6 (conditional) | Toggle diagnostic flag; reject non-slot0 A/B samples | Trigger GATT-bootstrap cases if possible | A successful direct TCP run **does not** count as a slot0 A/B |
-| mDNS duplicates after clean exits | 2 | Tray Quit, verify unregister, restart and capture service identity | Observe/search Android device list after each cycle | Confirm whether stale Alcotester entries persist |
+| mDNS duplicates after clean exits | 2 | Tray Quit, verify unregister, restart and capture service identity | Observe/search Android device list after each cycle | Confirm whether stale the test workstation entries persist |
 | Text/URL/image/folder functional paths | 5 | Generate safe fixture files, verify bytes/hash/tree and local state | Share intents, Android receive/open/verify where permitted | OS-specific system shares, notifications and folder UX |
 | Repeated warm inbound transfers | 3 | Keep receiver running, capture separate sessions and outputs | Repeat Quick Share sends | Confirm peer remains discoverable, no stale routes |
 

@@ -66,7 +66,7 @@ Owner KDE machine: Ubuntu 26.04 KDE/Wayland, user-reported installed `rquickshar
 
 ## 2. Operator staging (no installation side effects)
 
-Run from the already cloned repository on Alcotester. Preserve uncommitted work: abort rather than forcing a checkout or reset. Do not source an untrusted remote script, change tags, or kill any process owned by another agent.
+Run from the already cloned repository on the test workstation. Preserve uncommitted work: abort rather than forcing a checkout or reset. Do not source an untrusted remote script, change tags, or kill any process owned by another agent.
 
 ```bash
 (
@@ -139,7 +139,7 @@ An executable source bug requires reproducible symptom, alternative hypotheses a
 
 ## 2026-10-24 operator-built candidate — completed offline build gate
 
-User ran the documented **local** build on Alcotester from clean `dev` HEAD `87af15c7e9776c93eba6d519249fd8143131027d` (only documentation differs after the tested executable source `2545e051`). Their supplied terminal output is direct evidence of:
+User ran the documented **local** build on the test workstation from clean `dev` HEAD `87af15c7e9776c93eba6d519249fd8143131027d` (only documentation differs after the tested executable source `2545e051`). Their supplied terminal output is direct evidence of:
 - Previous installed `rquickshare-native` version: `0.9.0-1`.
 - Real `cargo +stable build` finished for `rqs_lib` and Native GTK, package assembled at `~/Downloads/rquickshare-candidate-87af15c/rquickshare-native_0.9.0-1.debug_amd64.deb`.
 - `scripts/native_deb.py build --profile dev` ran its internal package verifier (PASS); the operator's independent `sha256sum -c` printed `OK`; subsequent `scripts/native_deb.py verify` printed PASS.
