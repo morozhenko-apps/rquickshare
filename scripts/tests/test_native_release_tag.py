@@ -1,7 +1,10 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import native_release_tag as release_tag
@@ -15,6 +18,46 @@ class NativeReleaseTagTests(unittest.TestCase):
         self.assertIn("issues/16", workflow)
         self.assertIn("Neither issue is claimed fixed", workflow)
         self.assertIn("explicit consent", workflow)
+
+    def test_given_admitted_release_when_notes_are_generated_then_downloads_are_actionable(self):
+        workflow_path = Path(__file__).parents[2] / ".github/workflows/native-tag-publish.yml"
+        jobs = yaml.load(workflow_path.read_text(), Loader=yaml.BaseLoader)["jobs"]
+        job = jobs["github-release"]
+        self.assertIn("publish", job["needs"])
+        step, = [step for step in job["steps"] if "gh release create" in step.get("run", "")]
+        self.assertEqual(step["env"]["VERSION"], "${{ needs.admission.outputs.version }}")
+        self.assertEqual(step["env"]["REVISION"], "${{ needs.admission.outputs.revision }}")
+        # Run the real release shell; only the external GitHub CLI is replaced.
+        for version, revision in (("0.9.0", "4"), ("1.0.0", "1"), ("2.4.6", "12")):
+            with self.subTest(version=version, revision=revision):
+                tag = "native/v" + version
+                env = {**os.environ, "TAG": tag, "VERSION": version,
+                       "REVISION": revision, "GITHUB_REPOSITORY": "example/rquickshare"}
+                script = "gh() { printf '%s\\0' \"$@\"; }\n" + step["run"]
+                proc = subprocess.run(["bash", "-c", script], env=env,
+                                      capture_output=True, text=True, timeout=10)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                args = proc.stdout.rstrip("\0").split("\0")
+                self.assertEqual(args[:8], ["release", "create", tag, "--repo",
+                                            "example/rquickshare", "--verify-tag",
+                                            "--title", "rQuickShare " + version])
+                self.assertEqual(args[8], "--notes")
+                self.assertEqual(len(args), 10)
+                notes = args[9]
+                base = "https://download.morozhenko.com/dist/rQuickShare/linux/"
+                package = f"rquickshare-native_{version}-{revision}_amd64.deb"
+                self.assertIn(base + package + " ", notes)
+                self.assertNotIn(base + " ", notes)
+                self.assertIn("https://morozhenko.com/rquickshare/install/linux ", notes)
+                self.assertIn("Ubuntu 26.04 amd64", notes)
+                self.assertIn("No Arch Linux package is provided", notes)
+                self.assertIn("Windows and macOS are not shipped", notes)
+                self.assertIn("No GitHub binary attachments", notes)
+                self.assertEqual("issues/8" in notes, version in ("0.9.0", "1.0.0"))
+                self.assertEqual("issues/16" in notes, version == "1.0.0")
+                if version == "1.0.0":
+                    self.assertIn("Neither issue is claimed fixed", notes)
+                    self.assertIn("explicit consent", notes)
 
     def test_given_independent_product_semver_when_tagged_then_only_native_namespace_is_used(self):
         for version in ("0.0.0", "0.9.0", "1.0.0", "12.34.56", "123456.0.9876"):

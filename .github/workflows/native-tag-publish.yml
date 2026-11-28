@@ -286,9 +286,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.admission.outputs.version }}
+          REVISION: ${{ needs.admission.outputs.revision }}
         run: |
           set -euo pipefail
-          notes="Independent fork of Martichou/rquickshare (GPLv3). Ubuntu 26.04 amd64. Direct DEB and signed flat APT use identical bytes at https://download.morozhenko.com/dist/rQuickShare/linux/ . Latest verified download: https://download.morozhenko.com/dist/rQuickShare/latest.json . Windows and macOS are not shipped. No GitHub binary attachments."
+          notes="Independent fork of Martichou/rquickshare (GPLv3). Ubuntu 26.04 amd64. Download this release (DEB): https://download.morozhenko.com/dist/rQuickShare/linux/rquickshare-native_${VERSION}-${REVISION}_amd64.deb . The signed flat APT archive uses the same package bytes. Latest supported download: https://morozhenko.com/rquickshare/install/linux . No Arch Linux package is provided. Windows and macOS are not shipped. No GitHub binary attachments."
           if [[ "$TAG" == "native/v0.9.0" ]]; then
             notes="$notes Early public Linux release with explicit device consent; BLE-to-TCP admission security review: https://github.com/morozhenko-apps/rquickshare/issues/8 ."
           fi
