@@ -57,3 +57,17 @@ publication safety or documentation minimization. Validate the affected source
 contracts and workflow policy once, then push normally for final PR checks.
 No marker, tag, release or cloud setting changes. Rollback is a scoped revert;
 retain both permanent branches throughout.
+
+## Dependency review cadence
+
+The owner approved retirement of the standalone automated dependency audit on
+2026-11-28. Remove only security-audit.yml; preserve normal source and release
+gates and historic run evidence. Dependency reviews are now owner-controlled
+local operations, performed periodically, before publication and after relevant
+dependency/advisory changes. Check all three Rust lockfiles, frontend runtime
+and development dependencies, and release-tool dependencies. Record tool versions,
+source identity and actual outcomes privately. Review compatible upgrades and
+validate changes before publication. No automatic schedule, blanket advisory
+ignore, or change to published packages is authorized. The protected release
+branch follows normal reviewed gates; rollback is a scoped revert only with
+owner approval. Historical audit descriptions elsewhere are not active policy.
