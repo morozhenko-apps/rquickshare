@@ -26,6 +26,60 @@ rQuickShare is a nearby-sharing client with explicit incoming consent. Treat pee
 
 Keep `docs/README.md` as a concise navigation page, `docs/product-direction.md` as a product contract, and `docs/active-backlog.md` as a short queue pointing to actual open Issues. Avoid dated diaries in active documents. Historic reports can remain in Git history and archived documents but must never be treated as the latest state or duplicated in entrypoints.
 
+### Public disclosure and documentation discipline (mandatory)
+
+Treat this public repository and every GitHub surface as externally visible,
+including source, documentation, Issues and comments, PRs, commit messages,
+release notes, CI logs, artifacts and edit history. Apply the same disclosure
+review before every write, including automated or agent-generated output.
+
+- Public Issues are a product backlog, not an engineering journal. Keep one
+  concise issue per actionable defect or missing capability: current problem,
+  user impact, safe reproduction where relevant, expected behavior, acceptance
+  criteria and current status. Retain genuine unresolved limitations; never
+  hide a defect or claim a fix merely to tidy the backlog.
+- Do not append session transcripts, routine progress checkpoints, agent
+  decisions/prompts, operator requests, terminal output, CI polling results,
+  internal release checklists or repeated commit/run inventories to Issues or
+  PR comments. Update the canonical status only when the outcome changes.
+  Close completed or obsolete operational items; do not open public issues
+  solely to coordinate private work. Preserve legitimate reporter feedback.
+- Maintain one canonical record per subject. Update existing documents in
+  place; create a new document only for a durable contract, necessary
+  reusable procedure or distinct decision. Avoid dated session journals,
+  duplicated checklists and historical narratives in active docs. Keep
+  reproducible test evidence sufficient for the required engineering gates,
+  but summarize public results without unnecessary operational detail.
+- Never expose owner or contributor personal infrastructure: machine/user
+  names, local paths, private repositories or unrelated projects, runner
+  topology, internal hosting/storage layout, account/resource identifiers,
+  credentials, secret names or values, signer custody, access grants or
+  private operational commands. Do not expose raw private logs, peer
+  identifiers, user data or actionable details of unresolved security
+  findings. Do not include them indirectly through links, screenshots,
+  artifacts or copied tool output. Public install URLs, supported platforms,
+  required build instructions and legally required authorship, attribution
+  and license notices remain legitimate public content.
+- Keep detailed security findings, private operational decisions and
+  restricted evidence in the authorized private Security repository or
+  owner-controlled restricted storage, never in the public product repo.
+  Store only necessary sanitized evidence, never credentials even there.
+  Public security issue summaries should describe impact and the remaining
+  product requirement without publishing exploitation steps or sensitive
+  implementation details. Use private reporting for sensitive findings.
+- Before posting or committing, inspect the actual text/diff and attachments
+  for sensitive details, unnecessary logging, duplication and stale status.
+  On discovering prior disclosure, stop further publication, notify the owner,
+  and scope cleanup across affected surfaces. Editing or closing an issue
+  does not erase revision history, caches, clones or notifications; verify
+  removal separately and recommend credential rotation if a secret was
+  exposed. Do not rewrite Git history or delete third-party reports without
+  explicit approval.
+
+These rules govern public reporting, not the rigor of implementation or
+testing. Required Mode A/Mode B evidence, truthful residual-risk disclosure
+and release gates remain mandatory.
+
 Accept bug reports and improvement requests through Issues, not unsolicited outside PRs. Preserve fork rights and upstream license notices.
 
 ## Completion
