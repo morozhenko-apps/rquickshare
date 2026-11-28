@@ -8,7 +8,7 @@ use bytes::Bytes;
 use get_if_addrs::get_if_addrs;
 use hkdf::Hkdf;
 use num_bigint::{BigUint, ToBigInt};
-use p256::elliptic_curve::rand_core::OsRng;
+use p256::elliptic_curve::Generate;
 use p256::{PublicKey, SecretKey};
 use rand::{Rng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -181,7 +181,7 @@ pub async fn stream_read_exact<S: AsyncRead + Unpin>(
 }
 
 pub fn gen_ecdsa_keypair() -> (SecretKey, PublicKey) {
-    let secret_key = SecretKey::random(&mut OsRng);
+    let secret_key = SecretKey::generate();
     let public_key = secret_key.public_key();
 
     (secret_key, public_key)
@@ -591,6 +591,88 @@ mod tests {
                 "accepted invalid UTF-8 in mDNS TXT identity"
             );
         }
+    }
+
+    #[test]
+    fn p256_migration_matches_independent_ecdh_vector() {
+        use p256::ecdh::diffie_hellman;
+        use sha2::Digest;
+
+        let mut scalar_a = [0_u8; 32];
+        let mut scalar_b = [0_u8; 32];
+        scalar_a[31] = 1;
+        scalar_b[31] = 2;
+
+        let a = SecretKey::from_slice(&scalar_a).unwrap();
+        let b = SecretKey::from_slice(&scalar_b).unwrap();
+
+        let ab = diffie_hellman(a.to_nonzero_scalar(), b.public_key().as_affine());
+        let ba = diffie_hellman(b.to_nonzero_scalar(), a.public_key().as_affine());
+
+        assert_eq!(ab.raw_secret_bytes(), ba.raw_secret_bytes());
+        assert_eq!(ab.raw_secret_bytes().len(), 32);
+
+        assert_eq!(
+            hex::encode(ab.raw_secret_bytes()),
+            "7cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc47669978"
+        );
+
+        assert_eq!(
+            hex::encode(Sha256::digest(&ab.raw_secret_bytes()[..])),
+            "23775201799b2234a18e8071e409cec80d42632fe77534180afdc533c9b76f81"
+        );
+    }
+
+    #[test]
+    fn p256_migration_generated_keys_preserve_wire_coordinates() {
+        use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+        use p256::Sec1Point;
+
+        for _ in 0..16 {
+            let (secret, public) = gen_ecdsa_keypair();
+            assert_eq!(secret.public_key(), public);
+
+            let point = public.to_sec1_point(false);
+            let bytes = point.as_bytes();
+
+            assert_eq!(bytes.len(), 65);
+            assert_eq!(bytes[0], 0x04);
+
+            let x = encode_point(Bytes::copy_from_slice(&bytes[1..33])).unwrap();
+
+            let y = encode_point(Bytes::copy_from_slice(&bytes[33..65])).unwrap();
+
+            let mut reconstructed = vec![0x04];
+            reconstructed.extend_from_slice(&normalize_p256_coordinate(&x).unwrap());
+            reconstructed.extend_from_slice(&normalize_p256_coordinate(&y).unwrap());
+
+            assert_eq!(reconstructed.as_slice(), bytes);
+
+            let decoded = Sec1Point::from_bytes(&reconstructed).unwrap();
+
+            let restored = Option::<PublicKey>::from(PublicKey::from_sec1_point(&decoded)).unwrap();
+
+            assert_eq!(restored, public);
+        }
+    }
+
+    #[test]
+    fn p256_migration_rejects_invalid_public_points() {
+        use p256::elliptic_curve::sec1::FromSec1Point;
+        use p256::Sec1Point;
+
+        let mut off_curve = [0_u8; 65];
+        off_curve[0] = 0x04;
+
+        let point = Sec1Point::from_bytes(&off_curve).unwrap();
+
+        assert!(Option::<PublicKey>::from(PublicKey::from_sec1_point(&point),).is_none());
+
+        let identity = Sec1Point::from_bytes([0x00]).unwrap();
+
+        assert!(Option::<PublicKey>::from(PublicKey::from_sec1_point(&identity),).is_none());
+
+        assert!(Sec1Point::from_bytes([0x04; 64]).is_err());
     }
 
     #[test]

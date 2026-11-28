@@ -8,9 +8,9 @@ use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use libaes::{Cipher, AES_256_KEY_LEN};
 use p256::ecdh::diffie_hellman;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::zeroize::{Zeroize, Zeroizing};
-use p256::{EncodedPoint, PublicKey};
+use p256::{PublicKey, Sec1Point};
 use prost::Message;
 use rand::Rng;
 use sha2::{Digest, Sha256, Sha512};
@@ -1075,7 +1075,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
 
         let (secret_key, public_key) = gen_ecdsa_keypair();
 
-        let encoded_point = public_key.to_encoded_point(false);
+        let encoded_point = public_key.to_sec1_point(false);
         let x = encoded_point
             .x()
             .ok_or_else(|| anyhow!("Generated P-256 point has no X coordinate"))?;
@@ -2140,8 +2140,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         bytes.extend_from_slice(&x);
         bytes.extend_from_slice(&y);
 
-        let encoded_point = EncodedPoint::from_bytes(bytes)?;
-        let peer_key = Option::<PublicKey>::from(PublicKey::from_encoded_point(&encoded_point))
+        let encoded_point = Sec1Point::from_bytes(bytes)?;
+        let peer_key = Option::<PublicKey>::from(PublicKey::from_sec1_point(&encoded_point))
             .ok_or_else(|| anyhow!("Invalid peer P-256 public key"))?;
         let priv_key = self
             .state
@@ -2150,7 +2150,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
             .ok_or_else(|| anyhow!("Missing local private key"))?;
 
         let dhs = diffie_hellman(priv_key.to_nonzero_scalar(), peer_key.as_affine());
-        let derived_secret = Sha256::digest(dhs.raw_secret_bytes());
+        let derived_secret = Sha256::digest(&dhs.raw_secret_bytes()[..]);
 
         let client_init_msg_data = self
             .state

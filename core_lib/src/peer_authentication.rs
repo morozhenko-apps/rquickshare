@@ -495,7 +495,7 @@ impl PeerAuthentication {
                 if !peer.valid(now) {
                     return None;
                 }
-                let point = peer.key.as_ref()?.to_encoded_point(false);
+                let point = peer.key.as_ref()?.to_sec1_point(false);
                 Some(VerifiedPeerCredential(
                     Sha256::digest(point.as_bytes()).into(),
                 ))
