@@ -28,9 +28,9 @@ Status: investigation complete for current dev; CI changes pending validation.
 6. [pending] Inspect dev CI outcome, fix infrastructure defects without masking test failures, and record measured evidence.
 7. [pending] Fast-forward master only if all relevant gates are green and all intervening dev commits are verified, without force-pushing.
 
-## RunnerRouter integration
+## Runner trust boundary
 
-The organization uses an external Cloudflare Worker for compatible private repositories, but public rquickshare is not in its current allowlist. Routing this public repo to self-hosted would change the trust boundary; leave it GitHub-hosted pending explicit security approval. This is not the cause of the confirmed Rust container failures.
+Public jobs remain GitHub-hosted. Routing public source to private self-hosted infrastructure changes the trust boundary and requires explicit security approval. This boundary is independent of the historical Rust container failures.
 
 ## Rollback
 

@@ -1,6 +1,6 @@
 # Pixel 6a ↔ Ubuntu KDE Native: field measurements and P0 incident record
 
-**Tests performed:** 2026-10-24–25. **Consolidated:** 2026-10-26. **Scope:** Google Quick Share on Pixel 6a sending to rQuickShare Native receiver on Ubuntu KDE (Alcotester). **Branch:** `dev`. **Type:** hardware incident evidence, not a protocol specification, benchmark, or claim of completed release validation.
+**Tests performed:** 2026-10-24–25. **Consolidated:** 2026-10-26. **Scope:** Google Quick Share on Pixel 6a sending to rQuickShare Native receiver on Ubuntu KDE (the test workstation). **Branch:** `dev`. **Type:** hardware incident evidence, not a protocol specification, benchmark, or claim of completed release validation.
 
 **Issues:** [#25 — KDE Cancel incorrectly reported as Success on Pixel](https://github.com/morozhenko-apps/rquickshare/issues/25), [#23 — intermittent first BLE Weave connection](https://github.com/morozhenko-apps/rquickshare/issues/23), [#18 — discovery/retry reliability](https://github.com/morozhenko-apps/rquickshare/issues/18), [#24 — throughput](https://github.com/morozhenko-apps/rquickshare/issues/24) (explicitly deferred). The issues are related **but separate**. A passing LAN Cancel test does not close BLE discovery.
 
@@ -14,7 +14,7 @@
 | Immediately send second file **after the new fixed Cancel without restarting either app** | not yet measured; a previous pre-fix same-daemon LAN repeat did pass | **NOT TESTED with fixed binary** |
 | Linux BLE advertising reaches the Pixel and GATT slot0 is readable | nRF Connect on actual Pixel, screenshots | **PASS** |
 | Genuine Google Quick Share completed an inbound BLE/Weave/UKEY2 file transfer | instrumented host stages, earlier installed StartNotify fix | **PASS once** |
-| Google Quick Share reliably lists Alcotester **without a shared Wi-Fi LAN** | repeated owner reports of absence despite generic BLE scanner seeing FEF3 | **FAIL / unresolved** |
+| Google Quick Share reliably lists the test workstation **without a shared Wi-Fi LAN** | repeated owner reports of absence despite generic BLE scanner seeing FEF3 | **FAIL / unresolved** |
 | BLE Cancel→retry without restarting both apps | no matched two-attempt BLE cancellation trace | **NOT TESTED** |
 | Wi-Fi LAN BWU during isolated BLE transfer | a 15,000 ms timeout, then fallback to BLE | **TCP UPGRADE FAILED in one run** |
 
@@ -22,7 +22,7 @@
 
 ## 2. Field environment and method
 
-- Sender: **Google Pixel 6a**, Google Quick Share. Receiver: native rQuickShare on **Ubuntu KDE**, computer label Alcotester.
+- Sender: **Google Pixel 6a**, Google Quick Share. Receiver: native rQuickShare on **Ubuntu KDE**, computer label the test workstation.
 - KDE receiver was manually made **Receive/Visible**. Its observed manual visibility window is **60 seconds**. Advertising can stop during an already active transfer without aborting the established session.
 - Two *different network conditions* were tried: **common home LAN**, where direct (non-GATT) incoming requests appear; and **Pixel disconnected from home WLAN with Wi-Fi and Bluetooth radios enabled**, intended to isolate BLE discovery. **The network state of the earlier successful BLE file trace was not recorded conclusively**, so lack of BWU TCP may be caused by missing common LAN; do not claim it is a universal throughput regression.
 - Instrumentation: optional `RQUICKSHARE_RECEIVER_TRACE=1`, emitting fixed stage names with monotonic `elapsed_ms` since that **daemon process**, redacted by construction. The Android-side results are user-observed screenshots, Google Quick Share UI, and the nRF Connect BLE scanner. No decrypted peer-side Quick Share logcat, Android internal status implementation, raw identity/PIN or synchronized over-the-air capture was recorded.
@@ -34,7 +34,7 @@ A supplied **82.457-second Pixel screen recording**, sampled visually rather tha
 
 | Pixel-video relative time | Observation |
 | ---: | --- |
-| ~12 s | Alcotester **already appears** in Google Quick Share after manual Receive |
+| ~12 s | the test workstation **already appears** in Google Quick Share after manual Receive |
 | ~15 s | User selects it; Pixel shows **Connecting…** |
 | ~66–69 s | First attempt fails without PIN/consent, after roughly **50+ seconds** stuck |
 | ~78–81 s | With Receive reactivated, another attempt advances to PIN and **Waiting…**; eventual success reported separately |
@@ -52,7 +52,7 @@ BlueZ HCI recording showed both advertisement roles configured successfully, usi
 
 In nRF Connect, the initial **“No filter” still excluded Google advertisements**. After disabling Google exclusion: Pixel showed one strongly received Nearby advertisement associated with the paired host (~**−41 to −50 dBm**, observed ~**153 ms**); its details explicitly identified **16-bit service UUID 0xFEF3** and 17 bytes of service data. Another Nearby entry was around **−38 to −43 dBm** and ~**1285 ms**, **without independent FE2C UUID confirmation**. Observed scanner intervals are not precisely synchronized with controller-configured intervals.
 
-nRF Connect **CONNECTED** to Alcotester, enumerated `Nearby Share Service 0xFEF3`, `Weave RX` (NOTIFY/INDICATE), `Weave TX` (WRITE), and successfully **READ GATT slot0** `00000000-0000-3000-8000-000000000000`; the read value was nonempty. UI showed **Indications enabled**. This verifies BLE RF, generic GATT connect/service enumeration and slot read; it **alone** does not prove Google's discovery filtering, Weave protocol compatibility, PIN, or full sender acceptance.
+nRF Connect **CONNECTED** to the test workstation, enumerated `Nearby Share Service 0xFEF3`, `Weave RX` (NOTIFY/INDICATE), `Weave TX` (WRITE), and successfully **READ GATT slot0** `00000000-0000-3000-8000-000000000000`; the read value was nonempty. UI showed **Indications enabled**. This verifies BLE RF, generic GATT connect/service enumeration and slot read; it **alone** does not prove Google's discovery filtering, Weave protocol compatibility, PIN, or full sender acceptance.
 
 **Source-level correction already installed for this earlier phase:** pinned `bluer v0.17.3` invokes the GATT `StartNotify` callback and awaits its result. Our old callback awaited the long-lived notify worker; fixed source `af951088a9de6b67a42eda2ebbec0b471e5479d8` launched the worker under managed task ownership then **returned promptly**. See [detailed StartNotify investigation](native-pixel-weave-connection-stall-2026-10-24.md).
 
@@ -131,7 +131,7 @@ No `gatt_*` or BWU events occurred on these two requests; transport is **non-GAT
 | [Preflight #40227898996](https://github.com/morozhenko-apps/rquickshare/actions/runs/40227898996) | Rust format, Core Rust tests, Clippy core_lib, Clippy Tauri, frontend lint/typecheck/unit | **5/5 PASS** |
 | [Native GTK #40227898978](https://github.com/morozhenko-apps/rquickshare/actions/runs/40227898978) | Native GTK widget tests and strict lint | **1/1 PASS** |
 
-On Alcotester, the owner ran guarded `rquickshare-cancel-acceptance.sh` and recorded all six checks PASS. It validated the previous rollback `.deb`, built and installed `rquickshare-native_0.9.0-1.debug_amd64.deb` from the pinned source, and **byte-compared all three installed executables** (`/usr/bin/rquickshare`, `/usr/libexec/rquickshare-daemon`, `/usr/libexec/rquickshare-preview-helper`) to candidate package members: three `INSTALLED_BINARY_PASS`; `INSTALL_VERIFIED=PASS`.
+On the test workstation, the owner ran guarded `rquickshare-cancel-acceptance.sh` and recorded all six checks PASS. It validated the previous rollback `.deb`, built and installed `rquickshare-native_0.9.0-1.debug_amd64.deb` from the pinned source, and **byte-compared all three installed executables** (`/usr/bin/rquickshare`, `/usr/libexec/rquickshare-daemon`, `/usr/libexec/rquickshare-preview-helper`) to candidate package members: three `INSTALLED_BINARY_PASS`; `INSTALL_VERIFIED=PASS`.
 
 | Package | SHA-256 | Purpose |
 | --- | --- | --- |
