@@ -17,6 +17,31 @@ release copies, remote snapshots or a download service. Advertise only platforms
 with their own native acceptance; Linux publication does not prove peer-device
 interoperability or Windows/macOS support.
 
+## Human-facing release links
+
+Issue #55 reports a 404 from the Linux storage directory in the published
+1.0.0 release notes; the README download endpoint works according to the
+reporter. The directory is an APT base URL, not a browser download page.
+The release workflow currently advertises that directory instead of the
+already verified versioned DEB object.
+
+Correction plan: advertise the exact version-and-revision DEB URL verified
+by publication, and the canonical product download endpoint for the latest
+supported build. State Ubuntu 26.04 amd64 support; do not imply Arch Linux,
+Windows or macOS installers exist. Preserve the existing release-specific
+limitations and the text-only GitHub release contract. Execute the real
+release-notes shell with a fake GitHub CLI in offline regression tests,
+including differing package revisions, historical release limitations and
+future native tags. Keep the existing public byte-comparison and signed APT
+checks unchanged.
+
+After source validation, edit only the existing GitHub Release description
+and verify the published text, exact DEB and product download endpoint over
+public HTTPS before responding to #55. Do not retag, rebuild, re-sign or
+write storage objects for this correction. Source rollback is a scoped
+revert; release metadata rollback is the previous description. Publication
+metadata verification and issue response remain pending until observed.
+
 ## Publication safety
 
 - Require the owner-approved tag at reviewed protected mainline, exact source
