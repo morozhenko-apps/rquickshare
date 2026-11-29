@@ -44,11 +44,11 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/native-publication-python"
           "$RUNNER_TEMP/native-publication-python/bin/python" -m pip install -r scripts/requirements-r2.txt
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
         with:
           components: clippy
 
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@6a52aad76a94a5fbc50d567bb5be24419801c1fb # dtolnay/rust-toolchain@nightly
         with:
           components: rustfmt
 

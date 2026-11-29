@@ -24,6 +24,28 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.preflight = workflow('lint.yml')
         self.gtk = workflow('native-gtk-ui.yml')
 
+    def test_external_actions_are_pinned_to_full_commit_sha(self):
+        files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
+        self.assertTrue(files)
+        checked = 0
+
+        for path in files:
+            document = workflow(path.name)
+
+            for job in document.get('jobs', {}).values():
+                for step in [job, *job.get('steps', [])]:
+                    reference = step.get('uses', '')
+
+                    if not reference or reference.startswith('./'):
+                        continue
+
+                    checked += 1
+
+                    with self.subTest(workflow=path.name, action=reference):
+                        self.assertRegex(reference, r'@[0-9a-f]{40}$')
+
+        self.assertGreater(checked, 0)
+
     def pnpm_bootstraps(self):
         for filename in ('build.yml', 'feature-package-smoke.yml', 'lint.yml', 'release.yml'):
             matches = []

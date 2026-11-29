@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # actions/setup-node@v7
         with:
           node-version: 26.13.0
 
@@ -28,7 +28,7 @@ jobs:
           npm install --prefix "$pnpm_dir" --no-save --ignore-scripts --no-audit --no-fund pnpm@9.7.0
           echo "$pnpm_dir/node_modules/.bin" >> "$GITHUB_PATH"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
 
       - name: Install Linux dependencies
         run: |
