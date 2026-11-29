@@ -731,7 +731,10 @@ async fn given_inaccessible_or_unsafe_receive_storage_after_introduction_when_pr
         }
 
         // Act: storage preparation fails before the encrypted Accept frame.
-        let error = request.accept_transfer().await.unwrap_err();
+        let error = match request.accept_transfer().await {
+            Err(error) => error,
+            Ok(()) => panic!("Unsafe storage accepted: {case}"),
+        };
 
         // Assert before termination: no frame, local progress, state advance
         // or unexpectedly committed file/receipt. This is not a timed read.
@@ -1253,6 +1256,47 @@ async fn given_real_storage_fault_at_receive_or_publish_when_terminated_then_onl
             request.record_termination(State::Finished);
             assert_eq!(control.snapshot().state, State::Disconnected);
             assert_eq!(control.snapshot().received_files, after.received_files);
+        }
+    }
+}
+
+
+#[tokio::test]
+async fn given_root_removed_after_accept_when_file_completes_then_no_success_or_receipt_is_published() {
+    for replace in [false, true] {
+        let (mut request, control, _peer) = admitted().await;
+        let directory = request._directory.path().to_owned();
+
+        request.accept_transfer().await.unwrap();
+
+        std::fs::remove_dir(&directory).unwrap();
+
+        if replace {
+            std::fs::create_dir(&directory).unwrap();
+        }
+
+        let result = request
+            .process_offline_frame(received_file_frame(101, 1, 0, b"a", 1))
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(request.state.state, State::ReceivingFiles);
+        assert!(control.snapshot().received_files.is_none());
+
+        request.record_termination(State::Disconnected);
+
+        assert_eq!(control.snapshot().state, State::Disconnected);
+        assert!(control.snapshot().received_files.is_none());
+        assert!(request.publications.is_empty());
+        assert!(request.pending_files.is_none());
+
+        request.record_termination(State::Finished);
+        assert_eq!(control.snapshot().state, State::Disconnected);
+
+        if replace {
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
+        } else {
+            assert!(!directory.exists());
         }
     }
 }
