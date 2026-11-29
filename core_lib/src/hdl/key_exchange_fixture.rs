@@ -21,6 +21,8 @@ pub(super) const INVALID_CASES: &[&str] = &[
 pub(super) fn configure(state: &mut InnerState, case: &str) -> GenericPublicKey {
     let mut scalar = [0_u8; 32];
     scalar[31] = 1;
+    // Exercise finalization from an explicitly uninitialized encryption state.
+    state.encryption_done = false;
     state.private_key = Some(SecretKey::from_slice(&scalar).unwrap());
     state.client_init_msg_data = Some(b"client-fixture".to_vec());
     state.server_init_data = Some(b"server-fixture".to_vec());
@@ -75,11 +77,18 @@ pub(super) fn assert_keys(state: &InnerState, inbound: bool) {
         "76ce7fec64e37e39329b57af3bba1b89de17cdfe1dc64cc44a316bb9f54e09c7",
         "947ead270f651b4e934173d597dac410e649e6b4e99e3801b9112f6ab1214e0d",
     );
-    let (receive, send) = if inbound { (client, server) } else { (server, client) };
+    let (receive, send) = if inbound {
+        (client, server)
+    } else {
+        (server, client)
+    };
     assert!(state.encryption_done);
     assert_eq!(state.pin_code.as_deref(), Some("1019"));
     assert_eq!(hex::encode(state.decrypt_key.as_ref().unwrap()), receive.0);
-    assert_eq!(hex::encode(state.recv_hmac_key.as_ref().unwrap()), receive.1);
+    assert_eq!(
+        hex::encode(state.recv_hmac_key.as_ref().unwrap()),
+        receive.1
+    );
     assert_eq!(hex::encode(state.encrypt_key.as_ref().unwrap()), send.0);
     assert_eq!(hex::encode(state.send_hmac_key.as_ref().unwrap()), send.1);
 }
