@@ -1,2 +1,2 @@
-verification: dependency remediation
-reason: final standard regression
+verification: remediation regression batch
+reason: final standard verification
