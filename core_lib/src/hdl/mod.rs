@@ -37,6 +37,8 @@ mod frame_header;
 mod inbound;
 pub use inbound::*;
 pub(crate) mod info;
+#[cfg(test)]
+mod key_exchange_fixture;
 mod mdns_discovery;
 pub use mdns_discovery::*;
 mod mdns;

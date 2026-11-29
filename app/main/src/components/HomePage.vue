@@ -156,6 +156,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getStore } from "@tauri-apps/plugin-store";
 import { isPermissionGranted, requestPermission } from '@tauri-apps/plugin-notification';
+import { ensureNotificationPermission } from '../vue_lib/notification';
 import { disable, enable } from '@tauri-apps/plugin-autostart';
 import { open as tauriDialog } from '@tauri-apps/plugin-dialog';
 import { open } from '@tauri-apps/plugin-shell';
@@ -259,9 +260,7 @@ export default {
 			await this.getDownloadPath(this);
 
 			// Check permission for notification
-			if (!await isPermissionGranted()) {
-				await requestPermission();
-			}
+			await ensureNotificationPermission(isPermissionGranted, requestPermission);
 
 			this.unlisten.push(
 				await listen('rs2js_channelmessage', async (event) => {

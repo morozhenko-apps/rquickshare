@@ -2783,6 +2783,37 @@ mod security_tests {
     use super::*;
 
     #[tokio::test]
+    async fn given_inbound_fixed_vector_when_finalized_then_keys_match_reference() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        // Arrange / Act / Assert
+        for case in ["valid", "signed"] {
+            let (socket, _peer) = tokio::io::duplex(8192);
+            let (sender, _events) = tokio::sync::broadcast::channel(8);
+            let mut request = InboundRequest::new(socket, "key-exchange-fixture".into(), sender);
+            let key = fixture::configure(&mut request.state, case);
+            request.finalize_key_exchange(key).await.unwrap();
+            fixture::assert_keys(&request.state, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn given_inbound_invalid_exchange_when_finalized_then_no_keys_are_installed() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        for case in fixture::INVALID_CASES {
+            // Arrange
+            let (socket, _peer) = tokio::io::duplex(8192);
+            let (sender, _events) = tokio::sync::broadcast::channel(8);
+            let mut request = InboundRequest::new(socket, "key-exchange-fixture".into(), sender);
+            let key = fixture::configure(&mut request.state, case);
+            // Act / Assert
+            assert!(request.finalize_key_exchange(key).await.is_err(), "{case}");
+            fixture::assert_uninitialized(&request.state);
+        }
+    }
+
+    #[tokio::test]
     async fn given_explicit_inbound_reject_when_peer_reads_encrypted_response_then_terminal_waits_for_peer_close(
     ) {
         use tokio::io::AsyncReadExt;

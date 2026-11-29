@@ -294,3 +294,28 @@ fn given_renamed_pinned_root_when_staging_then_original_authority_is_preserved()
     assert_eq!(std::fs::read(moved.join("incoming.bin")).unwrap(), b"owned");
     assert_eq!(std::fs::read_dir(&selected).unwrap().count(), 0);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn given_directory_descriptor_types_when_checked_then_only_linked_directories_pass() {
+    // Arrange: real retained file descriptors, not path lookups.
+    let directory = tempfile::tempdir().unwrap();
+    let child = directory.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    let linked = File::open(&child).unwrap();
+    let regular = tempfile::NamedTempFile::new().unwrap();
+
+    // Act / Assert
+    Root::ensure_linked_directory(&linked).unwrap();
+    assert_eq!(
+        Root::ensure_linked_directory(regular.as_file())
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotADirectory
+    );
+    std::fs::remove_dir(&child).unwrap();
+    assert_eq!(
+        Root::ensure_linked_directory(&linked).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+}

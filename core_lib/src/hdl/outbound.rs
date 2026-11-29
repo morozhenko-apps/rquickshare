@@ -2077,6 +2077,33 @@ mod security_tests {
     use super::*;
 
     #[tokio::test]
+    async fn given_outbound_fixed_vector_when_finalized_then_keys_match_reference() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        // Arrange / Act / Assert
+        for case in ["valid", "signed"] {
+            let (mut request, _peer) = test_request(vec![]).await;
+            let key = fixture::configure(&mut request.state, case);
+            request.finalize_key_exchange(key).await.unwrap();
+            fixture::assert_keys(&request.state, false);
+        }
+    }
+
+    #[tokio::test]
+    async fn given_outbound_invalid_exchange_when_finalized_then_no_keys_are_installed() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        for case in fixture::INVALID_CASES {
+            // Arrange
+            let (mut request, _peer) = test_request(vec![]).await;
+            let key = fixture::configure(&mut request.state, case);
+            // Act / Assert
+            assert!(request.finalize_key_exchange(key).await.is_err(), "{case}");
+            fixture::assert_uninitialized(&request.state);
+        }
+    }
+
+    #[tokio::test]
     async fn given_interrupted_frame_header_when_control_is_handled_then_outbound_resumes_exactly()
     {
         for split in 1..4 {

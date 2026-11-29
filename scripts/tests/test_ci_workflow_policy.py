@@ -46,6 +46,78 @@ class CIWorkflowPolicyTests(unittest.TestCase):
 
         self.assertGreater(checked, 0)
 
+    def test_native_stable_gate_runs_current_helper_integration_and_rejects_missing_results(self):
+        # The real shell runner is exercised; Cargo is the external boundary.
+        inventory = {
+            'lib': [
+                'preview::tests::given_cancelled_busy_or_missing_decoder_when_requested_then_no_queued_operation_starts',
+                'preview::tests::given_external_process_failures_when_cancelled_or_malformed_then_owned_children_are_reaped',
+                'extra_lib_fixture',
+            ],
+            'bin': [
+                'lifecycle::tests::given_signal_and_close_racing_when_both_complete_then_shutdown_is_idempotently_cancelled',
+                'ingress::tests::given_dropped_image_wait_when_worker_is_cancelled_then_gate_remains_owned_and_shutdown_joins',
+                'portal::tests::given_pending_portal_when_gui_wait_drops_or_owner_disappears_then_close_is_owned_and_ingress_shutdown_joins',
+                'extra_bin_fixture',
+            ],
+            'integration': [
+                'given_actual_sandbox_helper_when_decoding_fixture_then_exact_rgba_is_verified',
+            ],
+        }
+        for scenario in ('complete', 'missing-inventory', 'incomplete-result'):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                cargo = root / 'cargo'
+                trace = root / 'trace.jsonl'
+                cargo.write_text(
+                    '#!/usr/bin/env python3\n'
+                    'import json,os,sys\n'
+                    'args=sys.argv[1:]\n'
+                    'assert args[:5]==["+stable","test","--locked","--manifest-path","native_desktop/Cargo.toml"]\n'
+                    'rest=args[5:]\n'
+                    'inventory="--list" in rest\n'
+                    'if inventory: rest=rest[:-2]\n'
+                    'targets={("--lib",):"lib",("--bin","rquickshare"):"bin",'
+                    '("--test","preview_helper"):"integration",("--doc",):"doc"}\n'
+                    'target=targets[tuple(rest)]\n'
+                    'with open(os.environ["CARGO_TRACE"],"a") as out:\n'
+                    '    out.write(json.dumps([target,"list" if inventory else "run"])+"\\n")\n'
+                    'names=json.loads(os.environ["CARGO_INVENTORY"]).get(target,[])\n'
+                    'scenario=os.environ["CARGO_SCENARIO"]\n'
+                    'if inventory:\n'
+                    '    if target=="integration" and scenario=="missing-inventory": names=[]\n'
+                    '    for name in names: print(name+": test")\n'
+                    'else:\n'
+                    '    count=len(names)\n'
+                    '    if target=="integration" and scenario=="incomplete-result": count=0\n'
+                    '    print(f"test result: ok. {count} passed; 0 failed; 0 ignored;")\n')
+                cargo.chmod(0o755)
+                env = {
+                    **os.environ,
+                    'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                    'CARGO_TRACE': str(trace),
+                    'CARGO_INVENTORY': json.dumps(inventory),
+                    'CARGO_SCENARIO': scenario,
+                }
+                result = subprocess.run(
+                    ['bash', str(ROOT / 'scripts/ci-native-gtk-test-groups.sh'), 'stable'],
+                    env=env, capture_output=True, text=True, timeout=10)
+                calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                expected = [
+                    ['lib', 'list'], ['lib', 'run'],
+                    ['bin', 'list'], ['bin', 'run'],
+                    ['integration', 'list'],
+                ]
+                if scenario != 'missing-inventory':
+                    expected.append(['integration', 'run'])
+                if scenario == 'complete':
+                    expected.append(['doc', 'run'])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Native GTK integration', result.stderr)
+                self.assertEqual(calls, expected)
+
     def pnpm_bootstraps(self):
         for filename in ('build.yml', 'feature-package-smoke.yml', 'lint.yml', 'release.yml'):
             matches = []

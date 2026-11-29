@@ -628,6 +628,7 @@ mod tests {
         use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
         use p256::Sec1Point;
 
+        let mut seen = std::collections::HashSet::new();
         for _ in 0..16 {
             let (secret, public) = gen_ecdsa_keypair();
             assert_eq!(secret.public_key(), public);
@@ -637,6 +638,7 @@ mod tests {
 
             assert_eq!(bytes.len(), 65);
             assert_eq!(bytes[0], 0x04);
+            assert!(seen.insert(bytes.to_vec()), "Generated key was reused");
 
             let x = encode_point(Bytes::copy_from_slice(&bytes[1..33])).unwrap();
 

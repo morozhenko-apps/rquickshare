@@ -17,7 +17,9 @@ fi
 LIB_RACE_SENSITIVE=(
   'preview::tests::given_cancelled_busy_or_missing_decoder_when_requested_then_no_queued_operation_starts'
   'preview::tests::given_external_process_failures_when_cancelled_or_malformed_then_owned_children_are_reaped'
-  'preview::tests::given_actual_sandbox_helper_when_decoding_fixture_then_exact_rgba_is_verified'
+)
+INTEGRATION_RACE_SENSITIVE=(
+  'given_actual_sandbox_helper_when_decoding_fixture_then_exact_rgba_is_verified'
 )
 BIN_RACE_SENSITIVE=(
   'lifecycle::tests::given_signal_and_close_racing_when_both_complete_then_shutdown_is_idempotently_cancelled'
@@ -28,6 +30,7 @@ BIN_RACE_SENSITIVE=(
 if [[ "$group" == list ]]; then
   printf 'lib:%s\n' "${LIB_RACE_SENSITIVE[@]}"
   printf 'bin:%s\n' "${BIN_RACE_SENSITIVE[@]}"
+  printf 'integration:%s\n' "${INTEGRATION_RACE_SENSITIVE[@]}"
   exit 0
 fi
 
@@ -42,10 +45,12 @@ run_target() {
   local -a target_args=(--lib)
   if [[ "$target" == bin ]]; then
     target_args=(--bin rquickshare)
+  elif [[ "$target" == integration ]]; then
+    target_args=(--test preview_helper)
   fi
   inventory="$("${cargo_cmd[@]}" "${target_args[@]}" -- --list)"
   count="$(printf '%s\n' "$inventory" | grep -cE ': test$' || true)"
-  if (( count <= ${#selected[@]} )); then
+  if (( count == 0 || count < ${#selected[@]} )); then
     echo "Native GTK $target inventory too small: $count" >&2
     exit 1
   fi
@@ -92,6 +97,7 @@ run_target() {
 
 run_target lib "$group" LIB_RACE_SENSITIVE
 run_target bin "$group" BIN_RACE_SENSITIVE
+run_target integration "$group" INTEGRATION_RACE_SENSITIVE
 if [[ "$group" == stable ]]; then
   "${cargo_cmd[@]}" --doc
 fi
