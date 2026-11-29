@@ -1,2 +1,2 @@
-verification: remediation regression batch
+verification: corrected remediation fixture
 reason: final standard verification
