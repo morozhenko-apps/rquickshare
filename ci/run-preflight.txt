@@ -1,5 +1,2 @@
-verification: issue #55 release download link correction
-reason: verify versioned DEB links and preserve publication notes contracts
-verification_scope: preflight, native-gtk-ui, release link regression
-source: 73581d5abc043a51d1a0aff8084a11c28e696278
-requested: 2026-11-28
+verification: dependency remediation
+reason: final standard regression
