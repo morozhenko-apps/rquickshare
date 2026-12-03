@@ -872,7 +872,7 @@ impl OutboundRequest {
     pub async fn send_connection_request(&mut self) -> Result<(), anyhow::Error> {
         if self.local_name.is_none() {
             self.local_name = Some(crate::identity::DeviceName::new(
-                &sys_metrics::host::get_hostname()?,
+                &crate::utils::system_hostname()?,
             )?);
         }
         let local_name = self

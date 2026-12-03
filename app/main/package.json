@@ -63,7 +63,9 @@
   "packageManager": "pnpm@9.7.0+sha512.dc09430156b427f5ecfc79888899e1c39d2d690f004be70e05230b72cb173d96839587545d09429b55ac3c429c801b4dc3c0e002f653830a420fa2dd4e3cf9cf",
   "pnpm": {
     "overrides": {
-      "@tailwindcss/typography@0.5.20>postcss-selector-parser": "6.1.6"
+      "@tailwindcss/typography@0.5.20>postcss-selector-parser": "6.1.6",
+      "js-beautify@2.0.3>glob": "14.0.7",
+      "js-beautify@2.0.3>editorconfig": "4.0.1"
     }
   }
 }

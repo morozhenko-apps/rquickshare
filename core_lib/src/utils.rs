@@ -5,8 +5,8 @@ use anyhow::anyhow;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use bytes::Bytes;
-use get_if_addrs::get_if_addrs;
 use hkdf::Hkdf;
+use if_addrs::get_if_addrs;
 use num_bigint::{BigUint, ToBigInt};
 use p256::elliptic_curve::Generate;
 use p256::{PublicKey, SecretKey};
@@ -266,6 +266,7 @@ pub fn get_download_dir() -> PathBuf {
     Path::new("/").to_path_buf()
 }
 
+#[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
 fn is_virtual_interface(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
@@ -287,6 +288,7 @@ fn is_virtual_interface(name: &str) -> bool {
 ///
 /// Virtual/tunnel interfaces are intentionally ignored so a VPN, Docker bridge,
 /// or WireGuard-style adapter is not advertised to a nearby Android device.
+#[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
 fn select_lan_ipv4<I>(interfaces: I) -> Option<[u8; 4]>
 where
     I: IntoIterator<Item = (String, std::net::IpAddr)>,
@@ -322,6 +324,21 @@ where
     fallback
 }
 
+/// Return the system host name without accepting invalid UTF-8.
+pub fn system_hostname() -> std::io::Result<String> {
+    hostname_to_utf8(hostname::get()?)
+}
+
+fn hostname_to_utf8(value: std::ffi::OsString) -> std::io::Result<String> {
+    value.into_string().map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Host name is not valid UTF-8",
+        )
+    })
+}
+
+#[cfg(all(feature = "experimental", target_os = "linux"))]
 pub fn local_lan_ipv4() -> Option<[u8; 4]> {
     let interfaces = get_if_addrs().ok()?;
     select_lan_ipv4(interfaces.into_iter().map(|interface| {
@@ -345,6 +362,25 @@ pub fn is_not_self_ip(ip_address: &Ipv4Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn given_valid_host_names_when_converted_then_exact_utf8_is_preserved() {
+        for name in ["", "desktop", "device.local", "dispositivo-ação", "端末"] {
+            assert_eq!(hostname_to_utf8(name.into()).unwrap(), name);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_invalid_utf8_host_name_when_converted_then_invalid_data_is_returned() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let input = std::ffi::OsString::from_vec(vec![0xff]);
+        assert_eq!(
+            hostname_to_utf8(input).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
 
     fn encoded_endpoint(device_type: DeviceType, suffix: &[u8]) -> String {
         let mut payload = vec![(device_type as u8) << 1];

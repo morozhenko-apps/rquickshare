@@ -56,7 +56,7 @@ pub use hdl::{
     EndpointInfo, ManagedEphemeralFile, OutboundPayload, State, MANAGED_EPHEMERAL_FILE_PREFIX,
 };
 pub use manager::SendInfo;
-pub use utils::DeviceType;
+pub use utils::{system_hostname, DeviceType};
 pub use visibility::{Visibility, VisibilityError, VisibilityReader};
 
 pub mod sharing_nearby {
@@ -94,7 +94,8 @@ pub struct RQS {
     ble_sender: broadcast::Sender<()>,
 
     pub foreground_sender: watch::Sender<bool>,
-    foreground_receiver: watch::Receiver<bool>,
+    // Retain the receiver even without the BLE listener.
+    _foreground_receiver: watch::Receiver<bool>,
 
     port_number: Option<u32>,
     receive_policy: receive::ReceivePolicy,
@@ -128,7 +129,7 @@ impl RQS {
         let (message_sender, _) = broadcast::channel(50);
         let (ble_sender, _) = broadcast::channel(5);
 
-        let (foreground_sender, foreground_receiver) = watch::channel(true);
+        let (foreground_sender, _foreground_receiver) = watch::channel(true);
 
         Self {
             tracker: None,
@@ -138,7 +139,7 @@ impl RQS {
             visibility: visibility::VisibilityPolicy::new(visibility),
             ble_sender,
             foreground_sender,
-            foreground_receiver,
+            _foreground_receiver,
             port_number,
             receive_policy: receive::ReceivePolicy::new(download_path),
             identity: None,
@@ -209,7 +210,7 @@ impl RQS {
         tracker: &TaskTracker,
         ctoken: &CancellationToken,
     ) -> Result<broadcast::Receiver<()>, anyhow::Error> {
-        let fallback = identity::DeviceName::new(&sys_metrics::host::get_hostname()?)?;
+        let fallback = identity::DeviceName::new(&crate::utils::system_hostname()?)?;
         let mut required = vec![identity::ConsumerKind::Mdns];
         if cfg!(all(feature = "experimental", target_os = "linux")) {
             required.push(identity::ConsumerKind::Gatt);
@@ -253,7 +254,7 @@ impl RQS {
                     .ok_or_else(|| anyhow!("Core transports stopped during BLE initialization"))?;
             if let Ok(ble) = initialized {
                 let ctk = ctoken.clone();
-                let foreground_rx = self.foreground_receiver.clone();
+                let foreground_rx = self._foreground_receiver.clone();
                 tracker.spawn(async move {
                     if let Err(error) = ble.run(ctk, foreground_rx).await {
                         error!("BleListener stopped with error: {error:#}");
@@ -263,7 +264,7 @@ impl RQS {
         }
 
         // Start MDnsServer in own "task"
-        let (receiver_mdns_refresh_sender, receiver_mdns_refresh_receiver) =
+        let (_receiver_mdns_refresh_sender, receiver_mdns_refresh_receiver) =
             broadcast::channel::<()>(8);
         let mut mdns = MDnsServer::new(
             endpoint_id[..4].try_into()?,
@@ -357,7 +358,7 @@ impl RQS {
                     gatt_tcp_port,
                     gatt_bwu_router,
                     receiver_adv_refresh_sender,
-                    receiver_mdns_refresh_sender,
+                    _receiver_mdns_refresh_sender,
                     managed_sessions,
                 ) => result,
                 };
