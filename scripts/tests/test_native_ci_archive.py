@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 import native_apt as apt
 import native_r2 as r2
 import native_ci_archive as archive
+import native_signer as signer
 import test_native_apt as fixtures
 
 
@@ -89,6 +90,84 @@ class NativeCIArchiveTests(unittest.TestCase):
             self.assertEqual(packages[0].read_bytes(), self.package.read_bytes())
             self.assertTrue(all(body.closed for body in client.bodies))
             self.assertFalse(any("snapshots/" in key or "pool/" in key for key in client.requests))
+
+    def test_given_prior_signed_package_when_source_readme_changes_then_recovery_and_next_release_preserve_old_bytes(self):
+        # Real Debian archive and GPG validation; simulate a reviewed source asset change.
+        client, active = self.channel()
+        name = "usr/share/doc/rquickshare-native/README.md"
+        source, mode = apt.native_deb.FILES[name]
+        prior_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            updated = root / "README.md"
+            updated.write_text("Updated package instructions.\n")
+            legacy_assets = {("1.0.0-1", name): prior_digest}
+            with (
+                patch.dict(apt.native_deb.FILES, {name: (updated, mode)}),
+                patch.dict(apt.native_deb.HISTORICAL_ASSET_SHA256, legacy_assets, clear=True),
+            ):
+                # A candidate must never reuse the historical asset exception.
+                with self.assertRaises(apt.native_deb.PackageAssetMismatch):
+                    apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+                with self.assertRaises(apt.native_deb.PackageAssetMismatch):
+                    apt.prepare([self.package], root / "invalid-candidate", self.now)
+                self.assertFalse((root / "invalid-candidate").exists())
+
+                recovered = root / "previous"
+                self.assertTrue(archive.restore(r2.S3Store(client), recovered, self.keyring, self.fingerprint))
+                self.assertEqual(apt.verify_previous(recovered, self.keyring, self.fingerprint)["version"], "1.0.0-1")
+                self.assertEqual((recovered / r2.ACTIVE).read_bytes(), active.source.read_bytes())
+                previous_package = next(recovered.glob("linux/*.deb"))
+                self.assertEqual(previous_package.read_bytes(), self.package.read_bytes())
+
+                def new_version(tree):
+                    control = tree / "DEBIAN/control"
+                    control.write_text(control.read_text().replace("Version: 1.0.0-1\n", "Version: 1.0.1-1\n"))
+                    (tree / name).write_bytes(updated.read_bytes())
+
+                fixture = root / "candidate"
+                fixture.mkdir()
+                candidate = fixtures.deb_test.NativeDebTests().create(fixture, new_version)
+                unsigned = root / "unsigned"
+                apt.prepare([candidate], unsigned, self.now)
+                request = json.loads(signer.request(unsigned, self.keyring, self.fingerprint,
+                                                    "a" * 40, recovered, self.now))
+                self.assertEqual(request["previous_inrelease_sha256"], apt.digest(recovered / r2.ACTIVE))
+                signed = root / "signed"
+                apt.sign(unsigned, signed, self.home, self.keyring, self.fingerprint, self.now, recovered)
+                self.assertEqual(apt.verify(signed, self.keyring, self.fingerprint, self.now, recovered)["version"],
+                                 "1.0.1-1")
+
+    def test_given_historical_asset_when_digest_version_or_other_asset_differs_then_recovery_rejects(self):
+        name = "usr/share/doc/rquickshare-native/README.md"
+        unit = "usr/lib/systemd/user/rquickshare-daemon.service"
+        source, mode = apt.native_deb.FILES[name]
+        prior_digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        for kind in ["wrong-digest", "wrong-version", "other-asset"]:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
+                client, _ = self.channel()
+                root = Path(temporary)
+                updated = root / "README.md"
+                updated.write_text("Updated package instructions.\n")
+                assets = {name: (updated, mode)}
+                historical = {("1.0.0-1", name): prior_digest}
+                if kind == "wrong-digest":
+                    historical[("1.0.0-1", name)] = "0" * 64
+                elif kind == "wrong-version":
+                    historical = {("1.0.1-1", name): prior_digest}
+                else:
+                    other = root / "unit.service"
+                    other.write_text("[Service]\nType=exec\n")
+                    assets[unit] = (other, apt.native_deb.FILES[unit][1])
+                with (
+                    patch.dict(apt.native_deb.FILES, assets),
+                    patch.dict(apt.native_deb.HISTORICAL_ASSET_SHA256, historical, clear=True),
+                ):
+                    output = root / "previous"
+                    with self.assertRaises(apt.native_deb.PackageAssetMismatch):
+                        archive.restore(r2.S3Store(client), output, self.keyring, self.fingerprint)
+                    self.assertFalse(output.exists())
+                    self.assertTrue(all(body.closed for body in client.bodies))
 
     def test_given_signed_archive_and_manifest_when_recovered_together_then_single_observation_binds_tag(self):
         client, active = self.channel()

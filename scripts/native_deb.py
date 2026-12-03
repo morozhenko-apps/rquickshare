@@ -37,6 +37,17 @@ for size, source in [(32, "32x32.png"), (128, "128x128.png"), (256, "128x128@2x.
         ROOT / "native_desktop/assets/icons" / source, 0o644,
     )
 
+# Immutable historical package assets admitted only while verifying a previous
+# authenticated archive. New candidates must match the current source exactly.
+HISTORICAL_ASSET_SHA256 = {
+    ("1.0.0-1", "usr/share/doc/rquickshare-native/README.md"):
+        "4eafd5100f7ee1be61cc0b130578b61b9c21a6671e34dc89dc244aea7c5cb48b",
+}
+
+
+class PackageAssetMismatch(ValueError):
+    """Fixed diagnostic category; never log archive-controlled file contents."""
+
 
 def run(*args, cwd=None, env=None):
     return subprocess.check_output(args, cwd=cwd, env=env, text=True).strip()
@@ -196,7 +207,8 @@ def checksum(package):
     return digest + "  " + package.name + "\n"
 
 
-def verify(package, smoke=True):
+def verify(package, smoke=True, *, historical=False):
+    require(not historical or not smoke, "Historical package verification must not execute binaries")
     package = package.resolve(strict=True)
     require(package.with_suffix(package.suffix + ".sha256").read_text() == checksum(package), "Checksum mismatch")
     fields = {name: run("dpkg-deb", "--field", str(package), name) for name in ["Package", "Version", "Architecture", "Depends", "Conflicts", "Replaces"]}
@@ -223,7 +235,11 @@ def verify(package, smoke=True):
                         require(name in FILES and entry.mode == FILES[name][1], f"Unexpected package file/mode: {name} ({entry.mode:o})")
                         source = FILES[name][0]
                         if source is not None:
-                            require(archive.extractfile(entry).read() == source.read_bytes(), "Packaged asset mismatch")
+                            payload = archive.extractfile(entry).read()
+                            if payload != source.read_bytes():
+                                expected = HISTORICAL_ASSET_SHA256.get((fields["Version"], name)) if historical else None
+                                if expected is None or hashlib.sha256(payload).hexdigest() != expected:
+                                    raise PackageAssetMismatch("Packaged asset mismatch")
                         else:
                             validate_elf(archive.extractfile(entry).read(64), fields["Architecture"])
             require(seen == ({"control"} if control else set(FILES)), "Incomplete package inventory")
