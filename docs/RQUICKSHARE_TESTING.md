@@ -27,6 +27,10 @@ Use the exact candidate and actual supported desktop/peer versions. Preserve con
 
 Unavailable peers/platforms remain untested. Stop on concrete failure and diagnose the root cause. A preview or package build is not installed acceptance.
 
+## Native localization
+
+The native UI defines 20 canonical locale IDs in its source catalog. Preserve English fallback, correct placeholders and pluralization, language-specific direction and formatting, and display-only isolation of untrusted labels. Never translate action IDs or change consent, protocol, stored data or settings semantics to improve presentation. Validate catalog coverage, key uniqueness, nonempty translations, dynamic count and byte boundaries, and desktop entry integrity with the existing source and package tests. Human contextual translation review, RTL layout, font rendering and physical desktop acceptance remain independent; structural tests are not native-speaker signoff.
+
 ## Signed distribution
 
 Test wrong keys, signatures, indexes, package hashes, malformed metadata, conflicts, interrupted publication, immutable same-byte reuse and failed readback. Verify the approved exact source and native package identity, complete public artifact bytes and isolated signed APT acquisition. A missing or mismatching authority blocks publication. Do not use production credentials or modify host trust during offline tests.
