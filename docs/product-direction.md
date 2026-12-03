@@ -20,4 +20,6 @@ Discovery, Bluetooth, local network transport, filesystem access and desktop pre
 
 The native experience currently centers on Linux and interaction with Android Quick Share devices. Additional platform work is a separate technical and physical acceptance decision, not a promise attached to a roadmap date.
 
+X11 and additional Linux desktop environment support remain possible future extensions, not planned work. Any future evaluation must preserve tray behavior, explicit consent, screen-lock privacy and notification safety, and validate actual desktop/session compatibility before advertising support.
+
 Preserve the upstream project's GPL-3.0 licensing and attribution. Real device compatibility, native UI usability and secure transfer behavior take precedence over expanding feature claims.
