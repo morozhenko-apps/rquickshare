@@ -15,7 +15,6 @@ tauri-build = { version = "2", features = [] }
 anyhow = "1.0"
 dbus = "0.9.12"
 fern = { version = "0.7", features = ["colored"] }
-humantime = "2.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 log = "0.4"
 notify-rust = "4.10"
@@ -23,7 +22,6 @@ open = "5"
 rqs_lib = { path = "../../../core_lib", features = ["experimental"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sys_metrics = "0.2"
 tauri = { version = "2", features = [ "devtools", "tray-icon", "native-tls-vendored", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-process = "2"

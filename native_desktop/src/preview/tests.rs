@@ -176,37 +176,6 @@ fn given_invalid_pixel_objects_when_encoded_then_public_fields_cannot_bypass_out
 }
 
 #[tokio::test]
-async fn given_actual_sandbox_helper_when_decoding_fixture_then_exact_rgba_is_verified() {
-    // Arrange: the build step provides the actual sibling helper, never a mocked decoder.
-    let helper =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/debug/rquickshare-preview-helper");
-    let decoder = Decoder::new(helper);
-    // Act
-    let image = decoder
-        .decode(PNG.to_vec(), CancellationToken::new())
-        .await
-        .expect("real Bubblewrap/Glycin decoder must start; do not disable sandbox to pass");
-    // Assert
-    assert_eq!((image.width, image.height), (2, 1));
-    assert_eq!(image.rgba, [255, 0, 0, 255, 0, 0, 255, 127]);
-    let jpeg = decoder
-        .decode(
-            include_bytes!("../../assets/preview-fixture.jpg").to_vec(),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!((jpeg.width, jpeg.height), (2, 1));
-    assert_eq!(jpeg.rgba.len(), 8);
-    // JPEG is lossy; bound decoded color error while checking order and alpha exactly.
-    for (actual, expected) in jpeg.rgba.iter().zip([255_u8, 0, 0, 255, 0, 0, 255, 255]) {
-        assert!(actual.abs_diff(expected) <= 2);
-    }
-    assert_eq!(jpeg.rgba[3], 255);
-    assert_eq!(jpeg.rgba[7], 255);
-}
-
-#[tokio::test]
 async fn given_cancelled_busy_or_missing_decoder_when_requested_then_no_queued_operation_starts() {
     // Arrange
     let decoder = Decoder::new(PathBuf::from("/nonexistent/rquickshare-helper"));

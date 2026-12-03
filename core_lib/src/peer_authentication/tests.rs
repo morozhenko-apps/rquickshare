@@ -555,6 +555,11 @@ fn given_actual_valid_credential_when_mutually_verified_then_only_certificate_pr
         .unwrap();
     assert_eq!(outcome, Outcome::Success);
     let identity = identity.expect("verified certificate proof");
+    // Independent SHA-256 reference for the fixture key's uncompressed SEC1 bytes.
+    assert_eq!(
+        hex::encode(identity.0),
+        "2bad0fd610d99eae443e932a26142bca1e5fa995b4518452827e78ef1f317ff0"
+    );
     assert_eq!(
         format!("{identity:?}"),
         "VerifiedPeerCredential([redacted])"

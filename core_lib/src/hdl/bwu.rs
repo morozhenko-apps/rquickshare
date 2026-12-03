@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
 use anyhow::anyhow;
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, Mutex};
@@ -17,6 +18,7 @@ impl BwuRouter {
         Self::default()
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub async fn register(
         &self,
         endpoint_id: String,
@@ -66,6 +68,7 @@ impl BwuRouter {
         sender.send(socket).map(|()| route_id)
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub async fn cancel(&self, endpoint_id: &str) {
         self.pending.lock().await.remove(endpoint_id);
     }

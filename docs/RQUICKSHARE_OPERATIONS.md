@@ -1,0 +1,30 @@
+# rQuickShare operations
+
+## Development
+
+Develop on `dev`; `master` is the reviewed protected release branch. Keep source/configuration and prose changes separate. Use locked dependencies and the applicable toolchain; see [BUILD.md](../BUILD.md), [native development](../native_desktop/README.md) and [native packaging](../native_desktop/packaging/README.md).
+
+Native builds require Rust >=1.93, GTK4 >=4.12 and Layer Shell development dependencies, Python >=3.11 and Debian packaging tools. From the repository root:
+
+```sh
+cargo +stable build --locked --manifest-path native_desktop/Cargo.toml
+python3 scripts/native_deb.py build
+```
+
+A build stages and checks artifacts without installing or enabling services. Do not run competing sharing services or use elevated privileges for the user-session daemon. Synthetic preview does not exercise actual sharing.
+
+## Distribution contract
+
+The native package is `rquickshare-native` and installs the canonical `rquickshare` application. Native version tags use `native/vMAJOR.MINOR.PATCH`, independently of retained upstream versions. The Debian revision is tracked in `native_desktop/packaging/release.toml`; never replace published version bytes. A reviewed protected source revision and separate owner approval are required before tagging or publication.
+
+One immutable DEB serves direct HTTPS downloads and signed flat APT acquisition. Direct installation does not silently enroll an APT source. Preserve package identity, upgrade compatibility and scoped archive trust; use the signed index and verified package checksum. The public download entry is [Download rQuickShare](https://morozhenko.com/rquickshare/install/linux). Release notes advertise supported platforms and verified versioned artifact links, not a directory listing.
+
+Publication must verify exact source, package, signatures, indexes, complete artifact hashes and public readback. Conflicting or uncertain results stop publication; do not overwrite immutable artifacts or bypass trust checks. A successful build alone is not a public release. The latest pointer is advisory, not authority to replace verified metadata. New signed archive metadata has no Valid-Until; signatures and exact package hashes remain required, but time-bounded replay protection is not provided. Approved metadata reissue must preserve original package and source identity. Recovery requires authenticated prior state; do not infer an empty archive from an error.
+
+Publish immutable objects conditionally, compare prior authenticated state before changing mutable metadata, and verify completed public readback before advancing the release pointer or cleaning temporary artifacts. Sign only with the approved delegated signing authority; private primary and recovery material must not enter CI or distribution. Recovery tooling must validate exact encrypted-backup inventory, integrity and the intended public authority in isolated disposable environments; never overwrite active key profiles or terminate unrelated processes. The release tooling and its tests own the exact executable contracts.
+
+Keep signing custody, operational credentials, infrastructure layout and recovery procedures outside public documentation. No production write, signing or tag without explicit authorization. Release workflows and distribution scripts are the executable contracts.
+
+## Maintenance
+
+Review applicable runtime, development, build, packaging and CI dependencies periodically, before publication and after relevant changes/advisories. Retain private evidence of source identity and results. Do not schedule recurring jobs or suppress findings without approval. Use [Testing](RQUICKSHARE_TESTING.md) for gates; [Status](RQUICKSHARE_STATUS.md) owns current limitations.

@@ -1,16 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(feature = "experimental", target_os = "linux"))]
+use std::time::Instant;
 
 use anyhow::anyhow;
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use libaes::{Cipher, AES_256_KEY_LEN};
 use p256::ecdh::diffie_hellman;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::zeroize::{Zeroize, Zeroizing};
-use p256::{EncodedPoint, PublicKey};
+use p256::{PublicKey, Sec1Point};
 use prost::Message;
 use rand::Rng;
 use sha2::{Digest, Sha256, Sha512};
@@ -422,7 +424,7 @@ fn parse_wifi_password_payload(buffer: &[u8]) -> Result<String, anyhow::Error> {
     Ok(password.to_owned())
 }
 
-#[cfg(all(feature = "experimental", target_os = "linux"))]
+#[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
 async fn read_plain_frame_from<R: AsyncRead + Unpin>(
     stream: &mut R,
 ) -> Result<Vec<u8>, anyhow::Error> {
@@ -462,6 +464,7 @@ pub struct BwuClientIntroductionIdentity {
 }
 
 impl BwuClientIntroductionIdentity {
+    #[cfg(all(feature = "experimental", target_os = "linux"))]
     fn matches_expected(&self, expected_endpoint_id: &str) -> bool {
         self.endpoint_id == expected_endpoint_id
             || self.last_endpoint_id.as_deref() == Some(expected_endpoint_id)
@@ -652,6 +655,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         self
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub fn enable_bandwidth_upgrade(&mut self) {
         self.bandwidth_upgrade_enabled = true;
     }
@@ -700,6 +704,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         }
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub fn take_bwu_pending(&mut self) -> bool {
         std::mem::take(&mut self.bwu_pending)
     }
@@ -1075,7 +1080,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
 
         let (secret_key, public_key) = gen_ecdsa_keypair();
 
-        let encoded_point = public_key.to_encoded_point(false);
+        let encoded_point = public_key.to_sec1_point(false);
         let x = encoded_point
             .x()
             .ok_or_else(|| anyhow!("Generated P-256 point has no X coordinate"))?;
@@ -2140,8 +2145,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         bytes.extend_from_slice(&x);
         bytes.extend_from_slice(&y);
 
-        let encoded_point = EncodedPoint::from_bytes(bytes)?;
-        let peer_key = Option::<PublicKey>::from(PublicKey::from_encoded_point(&encoded_point))
+        let encoded_point = Sec1Point::from_bytes(bytes)?;
+        let peer_key = Option::<PublicKey>::from(PublicKey::from_sec1_point(&encoded_point))
             .ok_or_else(|| anyhow!("Invalid peer P-256 public key"))?;
         let priv_key = self
             .state
@@ -2150,7 +2155,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
             .ok_or_else(|| anyhow!("Missing local private key"))?;
 
         let dhs = diffie_hellman(priv_key.to_nonzero_scalar(), peer_key.as_affine());
-        let derived_secret = Sha256::digest(dhs.raw_secret_bytes());
+        let derived_secret = Sha256::digest(&dhs.raw_secret_bytes()[..]);
 
         let client_init_msg_data = self
             .state
@@ -2781,6 +2786,37 @@ mod bwu_cancel_tests;
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn given_inbound_fixed_vector_when_finalized_then_keys_match_reference() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        // Arrange / Act / Assert
+        for case in ["valid", "signed"] {
+            let (socket, _peer) = tokio::io::duplex(8192);
+            let (sender, _events) = tokio::sync::broadcast::channel(8);
+            let mut request = InboundRequest::new(socket, "key-exchange-fixture".into(), sender);
+            let key = fixture::configure(&mut request.state, case);
+            request.finalize_key_exchange(key).await.unwrap();
+            fixture::assert_keys(&request.state, true);
+        }
+    }
+
+    #[tokio::test]
+    async fn given_inbound_invalid_exchange_when_finalized_then_no_keys_are_installed() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        for case in fixture::INVALID_CASES {
+            // Arrange
+            let (socket, _peer) = tokio::io::duplex(8192);
+            let (sender, _events) = tokio::sync::broadcast::channel(8);
+            let mut request = InboundRequest::new(socket, "key-exchange-fixture".into(), sender);
+            let key = fixture::configure(&mut request.state, case);
+            // Act / Assert
+            assert!(request.finalize_key_exchange(key).await.is_err(), "{case}");
+            fixture::assert_uninitialized(&request.state);
+        }
+    }
 
     #[tokio::test]
     async fn given_explicit_inbound_reject_when_peer_reads_encrypted_response_then_terminal_waits_for_peer_close(

@@ -201,9 +201,25 @@ impl Root {
         }
     }
     #[cfg(target_os = "linux")]
+    fn ensure_linked_directory(directory: &File) -> io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        let metadata = directory.metadata()?;
+        if !metadata.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        if metadata.nlink() == 0 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
     pub(crate) fn stage_file(&self, destination: &Path) -> io::Result<(File, Publication)> {
         use rustix::fs::{openat, Mode, OFlags};
+        Self::ensure_linked_directory(&self.authority)?;
         let (parent, leaf) = self.destination_parent(destination)?;
+        Self::ensure_linked_directory(&parent)?;
         // No pathname exists to clean up, even after an abrupt process exit.
         let file = File::from(openat(
             &parent,
@@ -211,6 +227,8 @@ impl Root {
             OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC,
             Mode::from_raw_mode(0o600),
         )?);
+        Self::ensure_linked_directory(&parent)?;
+        Self::ensure_linked_directory(&self.authority)?;
         Ok((file, Publication { parent, leaf }))
     }
 }

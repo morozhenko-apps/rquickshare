@@ -9,9 +9,9 @@ use bytes::Bytes;
 use hmac::{Hmac, Mac};
 use libaes::{Cipher, AES_256_KEY_LEN};
 use p256::ecdh::diffie_hellman;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
 use p256::elliptic_curve::zeroize::{Zeroize, Zeroizing};
-use p256::{EncodedPoint, PublicKey};
+use p256::{PublicKey, Sec1Point};
 use prost::Message;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -872,7 +872,7 @@ impl OutboundRequest {
     pub async fn send_connection_request(&mut self) -> Result<(), anyhow::Error> {
         if self.local_name.is_none() {
             self.local_name = Some(crate::identity::DeviceName::new(
-                &sys_metrics::host::get_hostname()?,
+                &crate::utils::system_hostname()?,
             )?);
         }
         let local_name = self
@@ -910,7 +910,7 @@ impl OutboundRequest {
     pub async fn send_ukey2_client_init(&mut self) -> Result<(), anyhow::Error> {
         let (secret_key, public_key) = gen_ecdsa_keypair();
 
-        let encoded_point = public_key.to_encoded_point(false);
+        let encoded_point = public_key.to_sec1_point(false);
         let x = encoded_point
             .x()
             .ok_or_else(|| anyhow!("Generated P-256 point has no X coordinate"))?;
@@ -1694,8 +1694,8 @@ impl OutboundRequest {
         bytes.extend_from_slice(&x);
         bytes.extend_from_slice(&y);
 
-        let encoded_point = EncodedPoint::from_bytes(bytes)?;
-        let peer_key = Option::<PublicKey>::from(PublicKey::from_encoded_point(&encoded_point))
+        let encoded_point = Sec1Point::from_bytes(bytes)?;
+        let peer_key = Option::<PublicKey>::from(PublicKey::from_sec1_point(&encoded_point))
             .ok_or_else(|| anyhow!("Invalid peer P-256 public key"))?;
         let priv_key = self
             .state
@@ -1704,7 +1704,7 @@ impl OutboundRequest {
             .ok_or_else(|| anyhow!("Missing local private key"))?;
 
         let dhs = diffie_hellman(priv_key.to_nonzero_scalar(), peer_key.as_affine());
-        let derived_secret = Sha256::digest(dhs.raw_secret_bytes());
+        let derived_secret = Sha256::digest(&dhs.raw_secret_bytes()[..]);
 
         let client_init_msg_data = self
             .state
@@ -2075,6 +2075,33 @@ impl OutboundRequest {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn given_outbound_fixed_vector_when_finalized_then_keys_match_reference() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        // Arrange / Act / Assert
+        for case in ["valid", "signed"] {
+            let (mut request, _peer) = test_request(vec![]).await;
+            let key = fixture::configure(&mut request.state, case);
+            request.finalize_key_exchange(key).await.unwrap();
+            fixture::assert_keys(&request.state, false);
+        }
+    }
+
+    #[tokio::test]
+    async fn given_outbound_invalid_exchange_when_finalized_then_no_keys_are_installed() {
+        use crate::hdl::key_exchange_fixture as fixture;
+
+        for case in fixture::INVALID_CASES {
+            // Arrange
+            let (mut request, _peer) = test_request(vec![]).await;
+            let key = fixture::configure(&mut request.state, case);
+            // Act / Assert
+            assert!(request.finalize_key_exchange(key).await.is_err(), "{case}");
+            fixture::assert_uninitialized(&request.state);
+        }
+    }
 
     #[tokio::test]
     async fn given_interrupted_frame_header_when_control_is_handled_then_outbound_resumes_exactly()

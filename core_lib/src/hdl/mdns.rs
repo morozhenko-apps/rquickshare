@@ -198,7 +198,7 @@ impl MDnsServer {
         service_port: u16,
         device_type: DeviceType,
     ) -> Result<ServiceInfo, anyhow::Error> {
-        let hostname = sys_metrics::host::get_hostname()?;
+        let hostname = crate::utils::system_hostname()?;
         Self::named_service(endpoint_id, service_port, device_type, &hostname, &hostname)
     }
 

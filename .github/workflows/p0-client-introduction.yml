@@ -29,7 +29,7 @@ jobs:
           test "$(git cat-file -t "refs/tags/$GITHUB_REF_NAME")" = tag
           git fetch --no-tags origin master
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master^{commit})"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
 
       - name: Install matching Core dependencies
         run: |

@@ -216,3 +216,106 @@ fn given_pinned_root_when_renamed_or_children_are_replaced_then_descriptor_creat
     }
     assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn given_removed_pinned_root_when_staging_then_creation_is_rejected() {
+    let base = tempfile::tempdir().unwrap();
+    let selected = base.path().join("selected");
+
+    std::fs::create_dir(&selected).unwrap();
+
+    let root = ReceivePolicy::new(Some(selected.clone()))
+        .snapshot()
+        .pin()
+        .unwrap();
+
+    std::fs::remove_dir(&selected).unwrap();
+
+    let target = selected.join("incoming.bin");
+
+    assert!(matches!(
+        root.stage_file(&target),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    ));
+
+    assert!(!selected.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn given_removed_and_replaced_root_when_staging_then_new_directory_is_untouched() {
+    let base = tempfile::tempdir().unwrap();
+    let selected = base.path().join("selected");
+
+    std::fs::create_dir(&selected).unwrap();
+
+    let root = ReceivePolicy::new(Some(selected.clone()))
+        .snapshot()
+        .pin()
+        .unwrap();
+
+    std::fs::remove_dir(&selected).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+
+    assert!(matches!(
+        root.stage_file(&selected.join("incoming.bin")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    ));
+
+    assert_eq!(std::fs::read_dir(&selected).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn given_renamed_pinned_root_when_staging_then_original_authority_is_preserved() {
+    use std::io::Write;
+
+    let base = tempfile::tempdir().unwrap();
+    let selected = base.path().join("selected");
+    let moved = base.path().join("moved");
+
+    std::fs::create_dir(&selected).unwrap();
+
+    let root = ReceivePolicy::new(Some(selected.clone()))
+        .snapshot()
+        .pin()
+        .unwrap();
+
+    std::fs::rename(&selected, &moved).unwrap();
+    std::fs::create_dir(&selected).unwrap();
+
+    let (mut file, publication) = root.stage_file(&selected.join("incoming.bin")).unwrap();
+
+    file.write_all(b"owned").unwrap();
+    publication.publish(&file, 5).unwrap();
+    publication.sync().unwrap();
+
+    assert_eq!(std::fs::read(moved.join("incoming.bin")).unwrap(), b"owned");
+    assert_eq!(std::fs::read_dir(&selected).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn given_directory_descriptor_types_when_checked_then_only_linked_directories_pass() {
+    // Arrange: real retained file descriptors, not path lookups.
+    let directory = tempfile::tempdir().unwrap();
+    let child = directory.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    let linked = File::open(&child).unwrap();
+    let regular = tempfile::NamedTempFile::new().unwrap();
+
+    // Act / Assert
+    Root::ensure_linked_directory(&linked).unwrap();
+    assert_eq!(
+        Root::ensure_linked_directory(regular.as_file())
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotADirectory
+    );
+    std::fs::remove_dir(&child).unwrap();
+    assert_eq!(
+        Root::ensure_linked_directory(&linked).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+}
