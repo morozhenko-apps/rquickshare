@@ -80,7 +80,7 @@ def restore(store, output, keyring, fingerprint, *, active=None):
             name = filename[2:]
             copy_object(store.client, "linux/" + name, base / name, size)
             copy_object(store.client, "linux/" + name + ".sha256", base / (name + ".sha256"), 256)
-        apt.verify(root, keyring, fingerprint, check_time=False)
+        apt.verify_previous(root, keyring, fingerprint)
         # The mutable authority must still be the exact generation inspected first.
         end = store.inspect(r2.ACTIVE, 32768, retain=True)
         apt.require(end is not None and end.sha256 == current.sha256, "Channel changed during recovery")
@@ -114,7 +114,7 @@ def select_and_restore(store, output, keyring, fingerprint):
     apt.require(tag is not None, "Existing published source tag is missing")
     apt.require(restore(store, output, keyring, fingerprint, active=active),
                 "Existing signed APT archive was not restored")
-    state = apt.verify(output, keyring, fingerprint, check_time=False)
+    state = apt.verify_previous(output, keyring, fingerprint)
     version = state["version"].rsplit("-", 1)[0]
     apt.require(release_tag.tag_from_version(version) == tag,
                 "Published manifest and signed package version disagree")

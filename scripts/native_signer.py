@@ -16,7 +16,7 @@ def request(snapshot, keyring, fingerprint, source_commit, previous=None, now=No
     current = apt.validate_tree(snapshot, now)
     previous_digest = None
     if previous is not None:
-        apt.compare_previous(current, apt.verify(previous, keyring, fingerprint, now, check_time=False))
+        apt.compare_previous(current, apt.verify_previous(previous, keyring, fingerprint, now))
         previous_digest = apt.digest(previous / "linux/InRelease")
     files = [{"path": path.relative_to(snapshot).as_posix(), "size": path.stat().st_size, "sha256": apt.digest(path)}
              for path in sorted(apt.inventory(snapshot)) if path.is_file()]

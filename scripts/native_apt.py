@@ -175,7 +175,8 @@ def inventory(root):
     return entries
 
 
-def validate_tree(root, now=None, signed=False, check_time=True):
+def validate_tree(root, now=None, signed=False, check_time=True, *, historical=False):
+    require(not historical or signed, "Historical verification requires a signed archive")
     inventory(root)
     root = root.resolve(strict=True)
     base = root / "linux"
@@ -195,6 +196,9 @@ def validate_tree(root, now=None, signed=False, check_time=True):
         require(date.tzinfo is not None and date <= now + timedelta(seconds=10), "Future repository metadata")
         if legacy_valid_until:
             require(now < date + LEGACY_LIFETIME, "Expired legacy repository metadata")
+    # Bind the indexes to the authenticated Release before admitting historical assets.
+    require(raw == release(root, architectures, date, legacy_valid_until=legacy_valid_until),
+            "Release fields/hash/size differ from actual indexes")
     expected = {"linux/Release", "linux/Packages", "linux/Packages.gz"}
     data = read(base / "Packages")
     entries = paragraphs(data)
@@ -212,13 +216,11 @@ def validate_tree(root, now=None, signed=False, check_time=True):
         regular(package.with_suffix(".deb.sha256"), 256)
         package_digest = digest(package)
         require(entry.get("SHA256") == package_digest and entry.get("Size") == str(package.stat().st_size), "Indexed package hash/size mismatch")
-        native_deb.verify(package, smoke=False)
+        native_deb.verify(package, smoke=False, historical=historical)
         packages[arch] = package_digest
         expected |= {"linux/" + filename, "linux/" + filename + ".sha256"}
     require(data == b"".join(index(root, arch) for arch in architectures), "Package index differs from actual package metadata")
     require(read(base / "Packages.gz") == gzip.compress(data, mtime=0), "Unexpected or corrupted compressed index")
-    require(raw == release(root, architectures, date, legacy_valid_until=legacy_valid_until),
-            "Release fields/hash/size differ from actual indexes")
     if signed:
         expected.add("linux/InRelease")
     seen = set()
@@ -283,14 +285,23 @@ def compare_previous(current, previous):
         require(all(current["packages"][arch] == value for arch, value in previous["packages"].items()), "Same-version package bytes changed; increment native revision")
 
 
-def verify(root, keyring, expected, now=None, previous=None, check_time=True):
+def _verify_signed(root, keyring, expected, now, *, check_time, historical):
     require(not root.is_symlink() and root.is_dir(), "Expected repository directory")
     root = root.resolve(strict=True)
     inventory(root)
     signatures(root, keyring, expected)
-    current = validate_tree(root, now, signed=True, check_time=check_time)
+    return validate_tree(root, now, signed=True, check_time=check_time, historical=historical)
+
+
+def verify_previous(root, keyring, expected, now=None):
+    """Authenticate an immutable prior release with its version-bound assets."""
+    return _verify_signed(root, keyring, expected, now, check_time=False, historical=True)
+
+
+def verify(root, keyring, expected, now=None, previous=None, check_time=True):
+    current = _verify_signed(root, keyring, expected, now, check_time=check_time, historical=False)
     if previous is not None:
-        compare_previous(current, verify(previous, keyring, expected, now, check_time=False))
+        compare_previous(current, verify_previous(previous, keyring, expected, now))
     return current
 
 
@@ -305,7 +316,7 @@ def sign(source, output, home, keyring, expected, now=None, previous=None, passp
     require(not output.absolute().is_relative_to(source.resolve()), "Signing output must be outside its input snapshot")
     current = validate_tree(source, now)
     if previous is not None:
-        compare_previous(current, verify(previous, keyring, expected, now, check_time=False))
+        compare_previous(current, verify_previous(previous, keyring, expected, now))
     with stage(output) as root:
         shutil.copytree(source, root, dirs_exist_ok=True)
         base = root / "linux"
