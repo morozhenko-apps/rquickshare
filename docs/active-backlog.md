@@ -10,8 +10,6 @@ The current [GitHub Issues](https://github.com/morozhenko-apps/rquickshare/issue
 
 [Issue #17](https://github.com/morozhenko-apps/rquickshare/issues/17) covers native GTK presentation and localization. Strings need correct contextual meaning, placeholders, directional isolation and actual on-screen readability. Source completeness must not be confused with native/editorial acceptance.
 
-[Issue #58](https://github.com/morozhenko-apps/rquickshare/issues/58) tracks deferred X11 and additional Linux desktop environment support; it is not a current priority.
-
 ## Release and installed-device checks
 
 [Issue #14](https://github.com/morozhenko-apps/rquickshare/issues/14) tracks protected signed publication and verified artifact delivery. Device and transfer acceptance remain separate. Review the current issues and the appropriate native testing contracts before any release step.
