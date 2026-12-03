@@ -26,6 +26,8 @@ Compatibility depends on the other device, its Quick Share implementation, permi
 
 The current native build is available as a **DEB package for Ubuntu 26.04 on x86-64 (amd64)**.
 
+**Desktop requirements:** KDE Plasma with a Wayland session and Layer Shell support. X11 sessions and standard GNOME sessions are not supported. Other Linux distributions and desktop environments have not been officially validated. The `--preview` option is for UI review only, not for sending or receiving files.
+
 **[Download rQuickShare for Linux](https://morozhenko.com/rquickshare/install/linux)**
 
 After installation, open rQuickShare and make sure the required nearby discovery and connectivity permissions are enabled on both devices. Choose a compatible Android device and send a file or some text. Check the sender before accepting an incoming request.
