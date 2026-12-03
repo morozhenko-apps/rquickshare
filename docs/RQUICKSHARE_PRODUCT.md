@@ -9,6 +9,7 @@ The supported native package is Ubuntu 26.04 amd64 with KDE Plasma Wayland and L
 ## User-facing behavior
 
 - Discover compatible nearby peers and choose the intended recipient for files, folders, images or text.
+- Start with reception hidden, regardless of the previous live visibility choice; outbound discovery remains independent. Enable reception only through an explicit runtime action.
 - Present incoming requests with explicit consent and verification information tied to the actual peer and transfer. Unknown peers require appropriate consent.
 - Keep the tray card compact and offer a separate view for ongoing and completed transfers. Hiding the card does not cancel admitted work.
 - Expose accurate transfer status, cancellation, received-file location and explicit text copy. Do not open received links or overwrite existing files automatically.

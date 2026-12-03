@@ -9,7 +9,7 @@ Native Linux 1.0.0-1 is the published baseline. Version 1.0.1 is a security and 
 - [#8: Bluetooth-to-Wi-Fi transfer upgrade](https://github.com/morozhenko-apps/rquickshare/issues/8) — unresolved session-admission/reliability limitation; maintain explicit consent and intended-peer ownership.
 - [#16: Verified device grouping](https://github.com/morozhenko-apps/rquickshare/issues/16) — not fully implemented; independent unverified routes may show separate entries.
 
-Neither issue is represented as fixed by the 1.0.1 maintenance scope. Universal interoperability and elimination of all security risks are not claimed. Windows, macOS, AirDrop and broader Linux session compatibility are not supported releases.
+Neither issue is represented as fixed by the 1.0.1 maintenance scope. Preserve the existing compatible transfer behavior pending evidence for a compatible authenticated admission design. Verified device grouping remains dependent on legitimate identity provisioning and route-specific proof; no unverified grouping is authorized. Universal interoperability and elimination of all security risks are not claimed. Windows, macOS, AirDrop and broader Linux session compatibility are not supported releases.
 
 ## Validation state
 

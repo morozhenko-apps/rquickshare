@@ -4,7 +4,7 @@
 
 Source tests, installed native/device acceptance, signed distribution and public artifact verification are separate evidence classes. Passing one does not prove the others. Record PASS, FAIL or UNTESTED for the exact applicable scope; distinguish known flaky checks and owner-reported physical results from executed automation.
 
-Normal Preflight includes format/contracts, frontend, core and desktop Rust checks. Native GTK verification is a separate applicable gate. Run stable checks once at final validation, known race-sensitive/flaky groups separately where applicable. Diagnose failures before bounded targeted reruns; never retry to green, weaken assertions or hide new instability. PR scope must consider both sides of renames/deletions and all live fixture or packaged inputs. An absent, failed or inconsistent required result is not success.
+Normal Preflight includes format/contracts, frontend, core and desktop Rust checks. Native GTK verification is a separate applicable gate. Run the entire applicable ordinary test suite once at final validation, including enumerated race-sensitive probes. Run selected ten-repetition probes only during a separately requested periodic Mode B audit. Diagnose failures before bounded targeted reruns; never retry to green, weaken assertions or hide new instability. PR scope must consider both sides of renames/deletions and all live fixture or packaged inputs. An absent, failed or inconsistent required result is not success.
 
 Use [BUILD.md](../BUILD.md) and component build guides for local commands. The workflows and scripts under `scripts/tests` own current commands and validation contracts.
 
@@ -29,7 +29,7 @@ Unavailable peers/platforms remain untested. Stop on concrete failure and diagno
 
 ## Native localization
 
-The native UI defines 20 canonical locale IDs in its source catalog. Preserve English fallback, correct placeholders and pluralization, language-specific direction and formatting, and display-only isolation of untrusted labels. Never translate action IDs or change consent, protocol, stored data or settings semantics to improve presentation. Validate catalog coverage, key uniqueness, nonempty translations, dynamic count and byte boundaries, and desktop entry integrity with the existing source and package tests. Human contextual translation review, RTL layout, font rendering and physical desktop acceptance remain independent; structural tests are not native-speaker signoff.
+The native UI defines 20 canonical locale IDs in its source catalog. Preserve English fallback, correct placeholders and pluralization, language-specific direction and formatting, and display-only isolation of untrusted labels. Never translate action IDs or change consent, protocol, stored data or settings semantics to improve presentation. Validate catalog coverage, key uniqueness, nonempty translations, dynamic count and byte boundaries, and desktop entry integrity with the existing source and package tests. Review the entire locale catalog through agent-led contextual analysis and automated semantic/invariant checks. The owner is not required to manually traverse all 20 locales; representative installed language switching, persistence, layout, font rendering, RTL and consent checks remain separate evidence. Structural tests are not native-speaker signoff.
 
 ## Signed distribution
 
