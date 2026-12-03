@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(all(feature = "experimental", target_os = "linux"))]
+use std::time::Instant;
 
 use anyhow::anyhow;
 use bytes::Bytes;
@@ -422,7 +424,7 @@ fn parse_wifi_password_payload(buffer: &[u8]) -> Result<String, anyhow::Error> {
     Ok(password.to_owned())
 }
 
-#[cfg(all(feature = "experimental", target_os = "linux"))]
+#[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
 async fn read_plain_frame_from<R: AsyncRead + Unpin>(
     stream: &mut R,
 ) -> Result<Vec<u8>, anyhow::Error> {
@@ -462,6 +464,7 @@ pub struct BwuClientIntroductionIdentity {
 }
 
 impl BwuClientIntroductionIdentity {
+    #[cfg(all(feature = "experimental", target_os = "linux"))]
     fn matches_expected(&self, expected_endpoint_id: &str) -> bool {
         self.endpoint_id == expected_endpoint_id
             || self.last_endpoint_id.as_deref() == Some(expected_endpoint_id)
@@ -652,6 +655,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         self
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub fn enable_bandwidth_upgrade(&mut self) {
         self.bandwidth_upgrade_enabled = true;
     }
@@ -700,6 +704,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
         }
     }
 
+    #[cfg(any(test, all(feature = "experimental", target_os = "linux")))]
     pub fn take_bwu_pending(&mut self) -> bool {
         std::mem::take(&mut self.bwu_pending)
     }

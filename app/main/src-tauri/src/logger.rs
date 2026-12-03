@@ -2,12 +2,12 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::time::SystemTime;
 
 use fern::colors::{Color, ColoredLevelConfig};
 use tauri::AppHandle;
 use tauri::Manager;
-use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::store::get_logging_level;
 
@@ -51,6 +51,14 @@ impl<W: Write> Write for SizeLimitedWriter<W> {
     }
 }
 
+fn format_log_timestamp(now: OffsetDateTime) -> String {
+    now.to_offset(UtcOffset::UTC)
+        .replace_nanosecond(0)
+        .expect("Zero nanoseconds are valid")
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| "invalid-time".to_owned())
+}
+
 pub fn set_up_logging(app_handle: &AppHandle) -> Result<(), anyhow::Error> {
     let default_level = match std::env::var("RQS_LOG") {
         Ok(r) => {
@@ -84,7 +92,7 @@ pub fn set_up_logging(app_handle: &AppHandle) -> Result<(), anyhow::Error> {
         .format(move |out, message, record| {
             out.finish(format_args!(
                 "\x1B[2m{date}\x1b[0m {level: >5} \x1B[2m{target}:\x1b[0m {message}",
-                date = humantime::format_rfc3339_seconds(SystemTime::now()),
+                date = format_log_timestamp(OffsetDateTime::now_utc()),
                 target = record.target(),
                 level = colors.color(record.level()),
                 message = message,
@@ -163,6 +171,32 @@ fn get_log_file_path(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn given_known_times_when_logged_then_rfc3339_utc_seconds_are_preserved() {
+        for (seconds, expected) in [
+            (0, "1970-01-01T00:00:00Z"),
+            (1_709_251_199, "2024-02-29T23:59:59Z"),
+            (1_709_251_200, "2024-03-01T00:00:00Z"),
+        ] {
+            let now = OffsetDateTime::from_unix_timestamp(seconds)
+                .unwrap()
+                .replace_nanosecond(999_999_999)
+                .unwrap();
+            assert_eq!(format_log_timestamp(now), expected);
+            let offset = UtcOffset::from_hms(2, 0, 0).unwrap();
+            assert_eq!(format_log_timestamp(now.to_offset(offset)), expected);
+        }
+    }
+
+    #[test]
+    fn given_unrepresentable_rfc3339_year_when_logged_then_no_panic_occurs() {
+        let now = time::Date::from_calendar_date(-1, time::Month::January, 1)
+            .unwrap()
+            .midnight()
+            .assume_utc();
+        assert_eq!(format_log_timestamp(now), "invalid-time");
+    }
 
     #[test]
     fn size_limited_writer_caps_output() {
