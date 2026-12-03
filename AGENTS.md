@@ -24,7 +24,7 @@ rQuickShare is a nearby-sharing client with explicit incoming consent. Treat pee
 
 `README.md` is written for users: motivation, functions, supported platforms, feedback and license. It must not expose personal machinery, internal hosting/bucket layout, unpublished platform promises, CI status, draft translations, cryptographic account custody or release timelines.
 
-Keep `docs/README.md` as a concise navigation page, `docs/product-direction.md` as a product contract, and `docs/active-backlog.md` as a short queue pointing to actual open Issues. Avoid dated diaries in active documents. Keep only necessary historical evidence with its canonical contract or in approved restricted storage. Earlier reports remain in Git history; do not duplicate them in entrypoints or move unnecessary content into archive folders.
+Keep `docs/README.md` as a concise navigation page and `docs/RQUICKSHARE_PRODUCT.md`, `docs/RQUICKSHARE_ARCHITECTURE.md`, `docs/RQUICKSHARE_OPERATIONS.md`, `docs/RQUICKSHARE_TESTING.md` and `docs/RQUICKSHARE_STATUS.md` as the five canonical contracts. Root and component guides retain necessary build entrypoints; Issues own actionable backlog. Avoid dated diaries in active documents. Preserve necessary sanitized decisions, risk and reproducibility evidence in the canonical contract or approved restricted storage. Do not duplicate old reports or move unnecessary prose into archive folders. Before removing historical files, verify live links, packaging, fixture and test dependencies.
 
 ### Public disclosure and documentation discipline (mandatory)
 
