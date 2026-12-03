@@ -13,7 +13,7 @@ import native_release_tag as release_tag
 class NativeReleaseTagTests(unittest.TestCase):
     def test_given_native_1_0_0_publication_when_noted_then_accepted_limitations_are_disclosed(self):
         workflow = (Path(__file__).parents[2] / ".github/workflows/native-tag-publish.yml").read_text()
-        self.assertIn('if [[ "$TAG" == "native/v1.0.0" ]]', workflow)
+        self.assertIn('if [[ "$TAG" == "native/v1.0.0" || "$TAG" == "native/v1.0.1" ]]', workflow)
         self.assertIn("issues/8", workflow)
         self.assertIn("issues/16", workflow)
         self.assertIn("Neither issue is claimed fixed", workflow)
@@ -28,7 +28,7 @@ class NativeReleaseTagTests(unittest.TestCase):
         self.assertEqual(step["env"]["VERSION"], "${{ needs.admission.outputs.version }}")
         self.assertEqual(step["env"]["REVISION"], "${{ needs.admission.outputs.revision }}")
         # Run the real release shell; only the external GitHub CLI is replaced.
-        for version, revision in (("0.9.0", "4"), ("1.0.0", "1"), ("2.4.6", "12")):
+        for version, revision in (("0.9.0", "4"), ("1.0.0", "1"), ("1.0.1", "1"), ("2.4.6", "12")):
             with self.subTest(version=version, revision=revision):
                 tag = "native/v" + version
                 env = {**os.environ, "TAG": tag, "VERSION": version,
@@ -53,9 +53,9 @@ class NativeReleaseTagTests(unittest.TestCase):
                 self.assertIn("No Arch Linux package is provided", notes)
                 self.assertIn("Windows and macOS are not shipped", notes)
                 self.assertIn("No GitHub binary attachments", notes)
-                self.assertEqual("issues/8" in notes, version in ("0.9.0", "1.0.0"))
-                self.assertEqual("issues/16" in notes, version == "1.0.0")
-                if version == "1.0.0":
+                self.assertEqual("issues/8" in notes, version in ("0.9.0", "1.0.0", "1.0.1"))
+                self.assertEqual("issues/16" in notes, version in ("1.0.0", "1.0.1"))
+                if version in ("1.0.0", "1.0.1"):
                     self.assertIn("Neither issue is claimed fixed", notes)
                     self.assertIn("explicit consent", notes)
 
