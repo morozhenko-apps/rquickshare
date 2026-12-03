@@ -21,6 +21,8 @@ One immutable DEB serves direct HTTPS downloads and signed flat APT acquisition.
 
 Publication must verify exact source, package, signatures, indexes, complete artifact hashes and public readback. Conflicting or uncertain results stop publication; do not overwrite immutable artifacts or bypass trust checks. A successful build alone is not a public release. The latest pointer is advisory, not authority to replace verified metadata. New signed archive metadata has no Valid-Until; signatures and exact package hashes remain required, but time-bounded replay protection is not provided. Approved metadata reissue must preserve original package and source identity. Recovery requires authenticated prior state; do not infer an empty archive from an error.
 
+Publish immutable objects conditionally, compare prior authenticated state before changing mutable metadata, and verify completed public readback before advancing the release pointer or cleaning temporary artifacts. Sign only with the approved delegated signing authority; private primary and recovery material must not enter CI or distribution. Recovery tooling must validate exact encrypted-backup inventory, integrity and the intended public authority in isolated disposable environments; never overwrite active key profiles or terminate unrelated processes. The release tooling and its tests own the exact executable contracts.
+
 Keep signing custody, operational credentials, infrastructure layout and recovery procedures outside public documentation. No production write, signing or tag without explicit authorization. Release workflows and distribution scripts are the executable contracts.
 
 ## Maintenance
