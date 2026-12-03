@@ -13,4 +13,4 @@ Neither issue is represented as fixed by the 1.0.1 maintenance scope. Preserve t
 
 ## Validation state
 
-The 1.0.1 release scope has prior stable regression/dependency review and native candidate evidence, including owner-reported installed smoke acceptance. Final applicable release checks and authorized signed-publication verification remain required. Broader Mode B coverage and upstream maintenance limitations remain open. See [Testing](RQUICKSHARE_TESTING.md) for evidence boundaries. Do not promote historical or source-only observations to current device acceptance.
+The 1.0.1 release scope has prior stable regression/dependency review and native candidate evidence, including owner-reported installed smoke acceptance. Final applicable release checks and authorized signed-publication verification remain required. Broader Mode B coverage and upstream maintenance limitations remain open. The residual coverage audit is a separate post-1.0.1 engineering task; it is not evidence that all scenarios are already covered. See [Testing](RQUICKSHARE_TESTING.md) for evidence boundaries. Do not promote historical or source-only observations to current device acceptance.

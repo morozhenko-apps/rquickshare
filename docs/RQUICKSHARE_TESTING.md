@@ -10,7 +10,23 @@ Use [BUILD.md](../BUILD.md) and component build guides for local commands. The w
 
 ## Periodic Mode B
 
-Mode B is an explicitly selected engineering coverage audit for a substantial accumulated scope, not a recurring CI job, tag step or automatic release prerequisite. Follow the agent contract: repository scan, risk/invariant analysis, exhaustive artifact inventory, branch map, Positive/N1–N12 matrix, interaction matrix, estimation, per-file coverage map, implementation, mutation review, stable/flaky execution and completion gate. An incomplete inventory or missing scenario is not complete coverage. Preserve deterministic negative and boundary tests, real subject-under-test behavior and contract-based dependency fakes. Retain the current useful inventory until a reviewed replacement exists. Historical results cannot establish current coverage.
+Mode B is an explicitly selected engineering coverage audit for a substantial accumulated scope, not a recurring CI job, tag step or automatic release prerequisite. Follow the agent contract: repository scan, risk/invariant analysis, exhaustive artifact inventory, branch map, Positive/N1–N12 matrix, interaction matrix, estimation, per-file coverage map, implementation, mutation review, stable/flaky execution and completion gate. An incomplete inventory or missing scenario is not complete coverage. Preserve deterministic negative and boundary tests, real subject-under-test behavior and contract-based dependency fakes. Maintain the detailed historical scenario inventory in controlled engineering records until it is reconciled against the current source. Historical results cannot establish current coverage. The residual Mode B audit follows publication of 1.0.1; ordinary release gates remain mandatory.
+
+## Risk-based scenario inventory
+
+Reconcile every independent applicable case with the current source and existing tests before implementation. This domain map is a starting point, not an exhaustive branch matrix or a coverage claim.
+
+| Domain | Required scenario families |
+| --- | --- |
+| Discovery and routing | Advertisement and metadata parsing, endpoint lifetime and replacement, availability and address selection, radio lifecycle, stale or conflicting route evidence, shutdown and cancellation. |
+| Protocol and transport | Framing and payload limits, incomplete input, timeout, EOF, interruption, concurrent session ownership, transport migration, cancellation and terminal outcomes. |
+| Consent and transfers | Explicit admission and rejection, one intended recipient, ordinary text/file/folder and multi-file content, zero-length/final-chunk boundaries, metadata continuity, explicit retry, partial success and independent recipients. |
+| Filesystem and resources | Source and destination ownership, bounded preparation, storage failures, conflicting files, transaction rollback, cancellation, lifecycle and resource release. |
+| Native desktop | IPC/portal validation, connection changes, clipboard ownership and asynchronous completion, settings acknowledgements, visibility, notification privacy, row/card state, reveal and monitor placement. |
+| Presentation and package | Locale and formatting boundaries, safe untrusted labels, preview/sandbox and subprocess lifecycle, desktop integration assets, package lifecycle and signed distribution. |
+| Retained components | Legacy frontend/Tauri, source/build/packaging/CI scripts and independent real-device acceptance. |
+
+For every key flow evaluate Positive and N1–N12: input validation; bounds and limits; network failure; retry/idempotency; concurrency; corrupt/stale data; permissions/security; locale/time; interruption/UI; privacy; entitlements; storage failure. Record covered, planned or not applicable with rationale for every cell; hardware-only is untested until demonstrated. Enumerate actual branches and meaningful interactions, estimate required tests, map production files, implement all planned cases, review assertion mutations and record exact stable/flaky outcomes. Complete Mode B only when public methods, branches, business rules, invariants, boundary values, applicable negative cases and interactions are all covered. Report results per component and instrumentation denominator, not a combined average.
 
 ## Installed native/peer checks
 

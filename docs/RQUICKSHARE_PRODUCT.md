@@ -21,4 +21,6 @@ Compatibility depends on peer implementation, permissions and available connecti
 
 Native Windows 11, macOS, broader Linux desktop/session compatibility, optional authorized account-based device recognition and Apple AirDrop interoperability remain directions for evaluation, not active commitments or supported downloads. Each platform and protocol needs its own implementation, authenticated identity and consent boundaries, usability and physical acceptance. Anonymous local sharing remains available without sign-in; keep distinct protocol identities separate.
 
+Persistent transfer history, protocol-level resume, peer preview expansion and additional payload types are deferred; explicit retry and ordinary sharing safety remain the priority. Existing bounded protocol input handling is retained.
+
 Current limitations and work ownership are in [Status](RQUICKSHARE_STATUS.md). User-facing installation, feedback and privacy policy links are in the [project README](../README.md).
