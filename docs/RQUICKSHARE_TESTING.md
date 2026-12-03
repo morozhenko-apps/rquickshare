@@ -1,0 +1,32 @@
+# rQuickShare testing
+
+## Evidence and execution
+
+Source tests, installed native/device acceptance, signed distribution and public artifact verification are separate evidence classes. Passing one does not prove the others. Record PASS, FAIL or UNTESTED for the exact applicable scope; distinguish known flaky checks and owner-reported physical results from executed automation.
+
+Normal Preflight includes format/contracts, frontend, core and desktop Rust checks. Native GTK verification is a separate applicable gate. Run stable checks once at final validation, known race-sensitive/flaky groups separately where applicable. Diagnose failures before bounded targeted reruns; never retry to green, weaken assertions or hide new instability. PR scope must consider both sides of renames/deletions and all live fixture or packaged inputs. An absent, failed or inconsistent required result is not success.
+
+Use [BUILD.md](../BUILD.md) and component build guides for local commands. The workflows and scripts under `scripts/tests` own current commands and validation contracts.
+
+## Periodic Mode B
+
+Mode B is an explicitly selected engineering coverage audit for a substantial accumulated scope, not a recurring CI job, tag step or automatic release prerequisite. Follow the agent contract: repository scan, risk/invariant analysis, exhaustive artifact inventory, branch map, Positive/N1–N12 matrix, interaction matrix, estimation, per-file coverage map, implementation, mutation review, stable/flaky execution and completion gate. An incomplete inventory or missing scenario is not complete coverage. Preserve deterministic negative and boundary tests, real subject-under-test behavior and contract-based dependency fakes. Retain the current useful inventory until a reviewed replacement exists. Historical results cannot establish current coverage.
+
+## Installed native/peer checks
+
+Use the exact candidate and actual supported desktop/peer versions. Preserve content hashes locally without publishing private paths, identifiers, contents or verification codes.
+
+| Area | Expected observation |
+| --- | --- |
+| Discovery and consent | Both directions reach the intended device; verification belongs to the actual request; rejection leaves no received content. |
+| Ordinary content | File, multi-file, folder and text/link transfers preserve bytes and hierarchy; existing files remain intact; copy/open is explicit. |
+| Interruption and retry | Cancel and interrupt large transfers; no ordinary incomplete file or false success; completed members and partial outcome remain accurate. |
+| Recipients and UI | Independent recipient outcomes; accurate progress and cancellation; admitted work survives card hiding; lock and notification privacy hold. |
+| Desktop lifecycle | File-manager send, opt-in login startup, launcher/tray and controlled quit/restart preserve one service owner. |
+| Package lifecycle | Install, upgrade and removal for the supported platform resolve dependencies and preserve supported settings recovery. |
+
+Unavailable peers/platforms remain untested. Stop on concrete failure and diagnose the root cause. A preview or package build is not installed acceptance.
+
+## Signed distribution
+
+Test wrong keys, signatures, indexes, package hashes, malformed metadata, conflicts, interrupted publication, immutable same-byte reuse and failed readback. Verify the approved exact source and native package identity, complete public artifact bytes and isolated signed APT acquisition. A missing or mismatching authority blocks publication. Do not use production credentials or modify host trust during offline tests.
