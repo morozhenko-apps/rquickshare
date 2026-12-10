@@ -1,5 +1,14 @@
 # rQuickShare engineering contract
 
+## Read first
+
+- [Product](docs/RQUICKSHARE_PRODUCT.md)
+- [Architecture](docs/RQUICKSHARE_ARCHITECTURE.md)
+- [Operations](docs/RQUICKSHARE_OPERATIONS.md)
+- [Testing](docs/RQUICKSHARE_TESTING.md)
+- [Current status](docs/RQUICKSHARE_STATUS.md)
+
+
 All project documentation, code comments and commit messages are in English; converse with the owner in Russian. Keep the repository's GPL-3.0 attribution and upstream provenance intact.
 
 ## Development and branches
