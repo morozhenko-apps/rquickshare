@@ -272,6 +272,9 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
         else:
             ensure_mutable(store, item)
         latest = public_verify(item)
+        if frozen and (not matches(store.inspect(ACTIVE, 32768, retain=True), candidate) or
+                       not matches(store.inspect(item.key, 32768), item)):
+            raise Conflict("Published authority changed before acknowledgement")
     result = {"schema": 1, "product": "rQuickShare", "base_url": BASE,
               "version": manifest["version"], "revision": manifest["revision"], "commit": commit,
               "latest": latest, "artifacts": [{"name": "native-package", "run_id": run_id, "files": files}]}

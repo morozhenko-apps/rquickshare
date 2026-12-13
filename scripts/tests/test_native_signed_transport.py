@@ -1,5 +1,4 @@
 """Real signed APT fixtures exercise frozen delivery across partial provider writes."""
-import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -108,6 +107,28 @@ class FrozenAptTests(unittest.TestCase):
             self.publish(store, candidate, previous, baseline, root / "retry.json")
             self.assertFalse(any(event[0] == "put" for event in store.events[before:]))
             self.assertEqual(json.loads(store.objects["latest.json"][0])["commit"], "b" * 40)
+
+    def test_retry_after_active_commit_delivers_only_missing_latest_pointer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self.prior_store()
+            snapshot, sha = self.snapshot(root, store)
+            candidate, previous, baseline = self.recover(root, store, snapshot, sha)
+
+            def public(item):
+                if item.key == r2.ACTIVE:
+                    raise OSError("Synthetic active readback failure")
+                return public_proof(store, item)
+
+            with self.assertRaises(OSError):
+                self.publish(store, candidate, previous, baseline, root / "failed.json", public)
+            self.assertFalse((root / "failed.json").exists())
+            self.assertEqual(store.objects[r2.ACTIVE][0], (candidate / r2.ACTIVE).read_bytes())
+            self.assertEqual(json.loads(store.objects["latest.json"][0])["commit"], "a" * 40)
+            before = len(store.events)
+            self.publish(store, candidate, previous, baseline, root / "accepted.json")
+            writes = [event[1] for event in store.events[before:] if event[0] == "put"]
+            self.assertEqual(writes, ["latest.json"])
 
     def test_latest_or_index_conflict_blocks_before_any_mutation(self):
         for key in ["latest.json", "linux/Packages", "linux/Packages.gz", r2.ACTIVE]:

@@ -251,6 +251,8 @@ jobs:
           if [[ "$(cat "$RUNNER_TEMP/apt-baseline")" == "previous" ]]; then
             baseline=(--previous "$RUNNER_TEMP/previous-signed")
             previous=(--previous "$RUNNER_TEMP/previous-signed")
+            python3 -c 'import sys, subprocess; from pathlib import Path; sys.path.insert(0, "scripts"); import native_apt as apt; current=apt.validate_tree(Path(sys.argv[1])); prior=apt.verify_previous(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]); apt.compare_previous(current, prior); subprocess.run(["dpkg", "--compare-versions", current["version"], "gt", prior["version"]], check=True)' \
+              "$RUNNER_TEMP/unsigned-apt" "$RUNNER_TEMP/previous-signed" "$private/keyring.gpg" "$SIGNING_FINGERPRINT"
           fi
           python3 scripts/native_apt.py sign --repository "$RUNNER_TEMP/unsigned-apt" \
             --output "$RUNNER_TEMP/signed-apt" \
