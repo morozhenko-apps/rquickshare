@@ -10,7 +10,7 @@ const receipt=()=>({schema:1,product:"rQuickShare",version:"0.9.0",revision:1,co
   latest:proof(BASE+"latest.json"),artifacts:[{name:"native-package",run_id:51,files:[
     proof(BASE+"linux/rquickshare-native_0.9.0-1_amd64.deb"),
     proof(BASE+"linux/rquickshare-native_0.9.0-1_amd64.deb.sha256")]}]});
-const expected=()=>({run:51,commit:COMMIT,version:"0.9.0",revision:1,metadata:"accepted",ids:{"native-package":101,"native-release-manifest":103}});
+const expected=()=>({run:51,commit:COMMIT,version:"0.9.0",revision:1,metadata:"accepted",ids:{"native-package":101,"native-release-manifest":103,"native-signed-apt":104}});
 const read=file=>readFileSync(new URL("../../"+file,import.meta.url),"utf8").replace(/\r\n/g,"\n");
 
 test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_and_cleanup_gates_remain",()=>{
@@ -24,15 +24,18 @@ test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_
   assert.match(workflow,/environment: apt-release/);
   assert.ok(!workflow.includes('uses: ./.github/workflows/mode-b.yml'), 'release must not invoke pre-release Mode B');
   assert.match(workflow,/--receipt "\$RUNNER_TEMP\/publication-receipt.json"/);
-  assert.match(workflow,/needs: \[admission, package, build-gate, publish, github-release\]/);
+  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt, publish, github-release\]/);
   assert.match(workflow,/needs: \[admission, package, build-gate\]/);
+  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt\]/);
+  assert.match(workflow,/native_signed_transport\.py freeze/);
+  assert.match(workflow,/native_signed_transport\.py deliver/);
   assert.match(workflow,/native_release_transport\.py create/);
   assert.match(workflow,/native_release_transport\.py verify/);
   assert.match(workflow,/native_release_metadata\.py/);
-  assert.equal((workflow.match(/artifact-ids:/g)||[]).length,3);
+  assert.equal((workflow.match(/artifact-ids:/g)||[]).length,6);
   assert.match(workflow,/scripts\/cleanup-published-artifacts.mjs/);
   assert.match(workflow,/retention-days: 1/);
-  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,2);
+  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,3);
   assert.doesNotMatch(workflow,/name: unsigned-apt/);
   assert.doesNotMatch(workflow,/infra\/native-download|wrangler|pool\/main|dists\/|gh release upload|apt-enrollment/);
   assert.equal(existsSync(new URL("../../infra/native-download",import.meta.url)),false);
@@ -79,7 +82,8 @@ test("Given_malformed_receipts_When_cleanup_is_requested_Then_no_GitHub_request_
 test("Given_verified_receipt_When_cleanup_runs_Then_only_exact_source_archive_is_deleted_and_confirmed",async()=>{
   let artifacts=[{id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}},
     {id:102,name:"other-build",workflow_run:{id:51,head_sha:COMMIT}},
-    {id:103,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}}];
+    {id:103,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}},
+    {id:104,name:"native-signed-apt",workflow_run:{id:51,head_sha:COMMIT}}];
   const deleted=[];
   const request=async(url,options={})=>{
     assert.ok(url.startsWith("https://api.github.com/repos/morozhenko-apps/rquickshare/"));
@@ -89,8 +93,8 @@ test("Given_verified_receipt_When_cleanup_runs_Then_only_exact_source_archive_is
     }
     return {status:200,json:async()=>({artifacts})};
   };
-  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),2);
-  assert.deepEqual(deleted,[101,103]);
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),3);
+  assert.deepEqual(deleted,[101,103,104]);
   assert.equal(artifacts[0].name,"other-build");
   assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),0);
 });

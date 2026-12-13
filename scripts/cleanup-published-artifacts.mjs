@@ -93,7 +93,7 @@ export async function deletePublishedArtifacts(receipt, expected, token, request
   validateR2Receipt(receipt);
   if (!token) throw Error("Missing Actions-write cleanup token");
   const runId = receipt.artifacts[0].run_id;
-  const names = ["native-package", "native-release-manifest"];
+  const names = ["native-package", "native-release-manifest", "native-signed-apt"];
   if (!expected || expected.metadata !== "accepted" || expected.run !== runId ||
       expected.commit !== receipt.commit || expected.version !== receipt.version ||
       expected.revision !== receipt.revision ||
@@ -143,7 +143,7 @@ async function main() {
     run: Number(process.env.GITHUB_RUN_ID), commit: process.env.GITHUB_SHA,
     version: process.env.VERSION, revision: Number(process.env.REVISION),
     metadata: process.env.METADATA_ACCEPTANCE,
-    ids: {"native-package": Number(process.env.PACKAGE_ID), "native-release-manifest": Number(process.env.MANIFEST_ID)}
+    ids: {"native-package": Number(process.env.PACKAGE_ID), "native-release-manifest": Number(process.env.MANIFEST_ID), "native-signed-apt": Number(process.env.APT_ID)}
   };
   const removed = await deletePublishedArtifacts(receipt, expected, process.env.GH_TOKEN);
   console.log("rQuickShare: removed " + removed + " temporary GitHub archives after verified delivery and metadata");
