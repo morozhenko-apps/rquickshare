@@ -52,14 +52,17 @@ jobs:
           revision="$(python3 -c 'import tomllib; print(tomllib.load(open("native_desktop/packaging/release.toml", "rb"))["revision"])')"
           [[ "$version" == "$actual" && "$revision" =~ ^[1-9][0-9]{0,9}$ ]] || exit 1
           (( revision <= 2147483647 )) || exit 1
+          python3 scripts/native_release_transport.py notes --version "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
   package:
     # Pre-release QA/Mode B is completed and approved before tagging.
-    # The tag pipeline verifies source identity, builds once, signs and publishes.
+    # Build exactly once from the admitted source; destination delivery follows the gate.
     needs: admission
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    outputs:
+      artifact_id: ${{ steps.transfer.outputs.artifact-id }}
     steps:
       - name: Install native ABI build dependencies
         run: |
@@ -86,23 +89,74 @@ jobs:
           # Build performs package manifest, dependency, ELF, checksum,
           # content/mode/owner, and isolated offline binary-smoke validation.
           python3 scripts/native_deb.py build --output "$RUNNER_TEMP/native-packages"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+      - id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         with:
           name: native-package
           path: |
-            ${{ runner.temp }}/native-packages/*.deb
-            ${{ runner.temp }}/native-packages/*.deb.sha256
+            ${{ runner.temp }}/native-packages/rquickshare-native_${{ needs.admission.outputs.version }}-${{ needs.admission.outputs.revision }}_amd64.deb
+            ${{ runner.temp }}/native-packages/rquickshare-native_${{ needs.admission.outputs.version }}-${{ needs.admission.outputs.revision }}_amd64.deb.sha256
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  build-gate:
     needs: [admission, package]
-    environment: apt-release
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      manifest_id: ${{ steps.transfer.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.freeze.outputs.sha256 }}
     env:
       VERSION: ${{ needs.admission.outputs.version }}
       REVISION: ${{ needs.admission.outputs.revision }}
+      PACKAGE_ID: ${{ needs.package.outputs.artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: ${{ runner.temp }}/native-package
+          merge-multiple: true
+      - name: Freeze exact native candidate and release notes
+        id: freeze
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master^{commit})"
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 scripts/native_release_transport.py create --version "$VERSION" --revision "$REVISION" \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --package-id "$PACKAGE_ID" \
+            --package "$RUNNER_TEMP/native-package" --manifest "$RUNNER_TEMP/frozen/manifest.json"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/frozen/manifest.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Transfer temporary release manifest
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: native-release-manifest
+          path: ${{ runner.temp }}/frozen/manifest.json
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [admission, package, build-gate]
+    environment: apt-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    env:
+      VERSION: ${{ needs.admission.outputs.version }}
+      REVISION: ${{ needs.admission.outputs.revision }}
+      PACKAGE_ID: ${{ needs.package.outputs.artifact_id }}
+      MANIFEST_SHA: ${{ needs.build-gate.outputs.manifest_sha256 }}
       SIGNING_FINGERPRINT: 6D8854762CF0C86881138A56695A0888D09FA616
       RQS_R2_ACCOUNT_ID: ${{ vars.RQS_R2_ACCOUNT_ID }}
     outputs:
@@ -110,15 +164,27 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
         with:
-          name: native-package
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
           path: ${{ runner.temp }}/native-package
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-gate.outputs.manifest_id }}
+          path: ${{ runner.temp }}/frozen
+          merge-multiple: true
       - name: Check exact artifact identity and public account configuration
         shell: bash
         run: |
           set -euo pipefail
+          git fetch --no-tags origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master^{commit})"
+          python3 scripts/native_release_transport.py verify --version "$VERSION" --revision "$REVISION" \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --package-id "$PACKAGE_ID" \
+            --package "$RUNNER_TEMP/native-package" --manifest "$RUNNER_TEMP/frozen/manifest.json" --sha "$MANIFEST_SHA"
           [[ "$RQS_R2_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]] || exit 1
           test -s "$RUNNER_TEMP/native-package/rquickshare-native_${VERSION}-${REVISION}_amd64.deb"
           test -s "$RUNNER_TEMP/native-package/rquickshare-native_${VERSION}-${REVISION}_amd64.deb.sha256"
@@ -204,6 +270,11 @@ jobs:
           if [[ "$(cat "$RUNNER_TEMP/apt-baseline")" == "previous" ]]; then
             baseline=(--previous "$RUNNER_TEMP/previous-signed")
           fi
+          git fetch --no-tags origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master^{commit})"
+          python3 scripts/native_release_transport.py verify --version "$VERSION" --revision "$REVISION" \
+            --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --package-id "$PACKAGE_ID" \
+            --package "$RUNNER_TEMP/native-package" --manifest "$RUNNER_TEMP/frozen/manifest.json" --sha "$MANIFEST_SHA"
           "$RUNNER_TEMP/release-python/bin/python" scripts/native_r2.py publish \
             --repository "$RUNNER_TEMP/signed-apt" \
             --keyring "$RUNNER_TEMP/rqs-release-private/keyring.gpg" \
@@ -253,8 +324,33 @@ jobs:
           rm -rf "$RUNNER_TEMP/rqs-release-private" "$RUNNER_TEMP/previous-signed" \
                  "$RUNNER_TEMP/signed-apt" "$RUNNER_TEMP/unsigned-apt"
 
+  github-release:
+    needs: [admission, build-gate, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      acceptance: ${{ steps.metadata.outputs.acceptance }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reconcile and verify exact text-only GitHub Release
+        id: metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.admission.outputs.version }}
+          REVISION: ${{ needs.admission.outputs.revision }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin master
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master^{commit})"
+          python3 scripts/native_release_metadata.py --repository "$GITHUB_REPOSITORY" --version "$VERSION" --revision "$REVISION"
+          echo "acceptance=accepted" >> "$GITHUB_OUTPUT"
+
   cleanup:
-    needs: [admission, package, publish]
+    needs: [admission, package, build-gate, publish, github-release]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -266,36 +362,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # actions/setup-node@v7
         with:
           node-version: 26.13.0
-      - name: Remove exact package archive after verified public R2 readback
+      - name: Remove exact temporary archives after verified R2 and GitHub metadata
         env:
           RECEIPT_BASE64: ${{ needs.publish.outputs.receipt }}
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_ID: ${{ needs.package.outputs.artifact_id }}
+          MANIFEST_ID: ${{ needs.build-gate.outputs.manifest_id }}
+          VERSION: ${{ needs.admission.outputs.version }}
+          REVISION: ${{ needs.admission.outputs.revision }}
+          METADATA_ACCEPTANCE: ${{ needs.github-release.outputs.acceptance }}
         run: |
           set -euo pipefail
           printf '%s' "$RECEIPT_BASE64" | base64 --decode > "$RUNNER_TEMP/receipt.json"
           node scripts/cleanup-published-artifacts.mjs --verified-receipt "$RUNNER_TEMP/receipt.json"
           rm -f "$RUNNER_TEMP/receipt.json"
-
-  github-release:
-    needs: [admission, publish, cleanup]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - name: Publish text-only GitHub Release after signed R2 and cleanup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.admission.outputs.version }}
-          REVISION: ${{ needs.admission.outputs.revision }}
-        run: |
-          set -euo pipefail
-          notes="Independent fork of Martichou/rquickshare (GPLv3). Ubuntu 26.04 amd64. Download this release (DEB): https://download.morozhenko.com/dist/rQuickShare/linux/rquickshare-native_${VERSION}-${REVISION}_amd64.deb . The signed flat APT archive uses the same package bytes. Latest supported download: https://morozhenko.com/rquickshare/install/linux . No Arch Linux package is provided. Windows and macOS are not shipped. No GitHub binary attachments."
-          if [[ "$TAG" == "native/v0.9.0" ]]; then
-            notes="$notes Early public Linux release with explicit device consent; BLE-to-TCP admission security review: https://github.com/morozhenko-apps/rquickshare/issues/8 ."
-          fi
-          if [[ "$TAG" == "native/v1.0.0" || "$TAG" == "native/v1.0.1" ]]; then
-            notes="$notes Known limitations for this release: BLE-to-TCP admission availability risk (https://github.com/morozhenko-apps/rquickshare/issues/8); authenticated grouping of unverified peer routes is not implemented (https://github.com/morozhenko-apps/rquickshare/issues/16). Neither issue is claimed fixed. Each incoming transfer still requires explicit consent."
-          fi
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "rQuickShare ${TAG#native/v}" --notes "$notes"
