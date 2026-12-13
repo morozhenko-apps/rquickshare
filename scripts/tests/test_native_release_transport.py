@@ -100,6 +100,12 @@ class MetadataTests(unittest.TestCase):
         self.assertIn("GPLv3", self.row["body"])
         self.assertIn(self.note, self.row["body"])
 
+    def test_existing_version_specific_limitations_are_retained(self):
+        self.assertIn("Neither issue is claimed fixed.", metadata.body("1.0.1", "1", self.note))
+        self.assertIn("issues/16", metadata.body("1.0.0", "1", self.note))
+        self.assertIn("issues/8", metadata.body("0.9.0", "1", self.note))
+        self.assertNotIn("Neither issue is claimed fixed.", metadata.body("1.2.3", "1", self.note))
+
     def test_conflict_blocks_mutation(self):
         for changed in ({"body": "conflict"}, {"draft": True}, {"assets": [{}]}, {"published_at": None}):
             self.rows = [self.row | changed]

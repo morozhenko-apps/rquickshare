@@ -15,6 +15,20 @@ BASE = "https://download.morozhenko.com/dist/rQuickShare/linux/"
 
 
 def body(version, revision, note):
+    # Preserve the existing release-specific compatibility and limitation notices.
+    historical = ""
+    if version == "0.9.0":
+        historical = (
+            "\nEarly public Linux release with explicit device consent; "
+            "BLE-to-TCP admission security review: https://github.com/morozhenko-apps/rquickshare/issues/8 ."
+        )
+    elif version in {"1.0.0", "1.0.1"}:
+        historical = (
+            "\nKnown limitations for this release: BLE-to-TCP admission availability risk "
+            "(https://github.com/morozhenko-apps/rquickshare/issues/8); authenticated grouping of "
+            "unverified peer routes is not implemented (https://github.com/morozhenko-apps/rquickshare/issues/16). "
+            "Neither issue is claimed fixed. Each incoming transfer still requires explicit consent."
+        )
     return (
         note + "\n\n"
         "Independent fork of Martichou/rquickshare (GPLv3). Ubuntu 26.04 amd64.\n"
@@ -22,6 +36,7 @@ def body(version, revision, note):
         "The signed flat APT archive uses the same package bytes.\n"
         "Latest supported download: https://morozhenko.com/rquickshare/install/linux\n"
         "No Arch Linux package is provided. Windows and macOS are not shipped. No GitHub binary attachments."
+        + historical
     )
 
 
