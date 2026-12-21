@@ -74,7 +74,7 @@ class TransportTests(unittest.TestCase):
 class MetadataTests(unittest.TestCase):
     def setUp(self):
         self.note = "Improved transfer stability."
-        self.row = {"tag_name": "native/v1.2.3", "name": "rQuickShare 1.2.3",
+        self.row = {"tag_name": "native/v1.2.3", "name": "rQuickShare Native 1.2.3",
                     "body": metadata.body("1.2.3", "1", self.note),
                     "draft": False, "prerelease": False, "assets": [], "published_at": "fixture"}
         self.rows = []

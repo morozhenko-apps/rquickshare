@@ -138,7 +138,7 @@ fn login_failure(error: crate::login::Error) -> &'static str {
 impl Editor {
     pub fn open(panel: &Rc<Panel>) {
         let window = gtk::Window::builder()
-            .title(crate::i18n::label("rQuickShare Settings"))
+            .title(crate::i18n::label("rQuickShare Native Settings"))
             .transient_for(&panel.window)
             .application(&panel.window.application().unwrap())
             .default_width(760)
