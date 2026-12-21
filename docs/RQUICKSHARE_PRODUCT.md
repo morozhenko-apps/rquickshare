@@ -24,3 +24,7 @@ Native Windows 11, macOS, broader Linux desktop/session compatibility, optional 
 Persistent transfer history, protocol-level resume, peer preview expansion and additional payload types are deferred; explicit retry and ordinary sharing safety remain the priority. Existing bounded protocol input handling is retained.
 
 Current limitations and work ownership are in [Status](RQUICKSHARE_STATUS.md). User-facing installation, feedback and privacy policy links are in the [project README](../README.md).
+
+## rQuickShare Native display name
+
+Use **rQuickShare Native** in the launcher, tray, settings, Dolphin actions, package description and future release titles. Attribute the original rQuickShare by Martichou in the README. Keep package, executable, desktop and D-Bus identifiers, APT metadata identity and tag format stable. Verify the package surface and release title with the existing checks. Display changes can be reverted independently of package identity.
