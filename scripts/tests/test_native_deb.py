@@ -104,7 +104,7 @@ class NativeDebTests(unittest.TestCase):
         )
         self.assertEqual(
             service["Desktop Action Send"]["Name[pt_PT]"],
-            "Enviar com rQuickShare…",
+            "Enviar com rQuickShare Native…",
         )
         self.assertEqual(
             app["Desktop Entry"]["Comment[zh_TW]"],
@@ -125,7 +125,7 @@ class NativeDebTests(unittest.TestCase):
             self.assertTrue(section[key])  # English fallback.
         for locale in package.DESKTOP_LOCALES:
             self.assertIn(
-                "rQuickShare", service["Desktop Entry"][f"Name[{locale}]"]
+                "rQuickShare Native", service["Desktop Entry"][f"Name[{locale}]"]
             )
             self.assertEqual(
                 service["Desktop Action Send"][f"Name[{locale}]"],
@@ -295,6 +295,19 @@ class NativeDebTests(unittest.TestCase):
                             package.verify(artifact, smoke=False)
                     else:
                         package.verify(artifact, smoke=False)
+
+    def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
+        def restore_published_labels(root):
+            for name in package.FILES:
+                if name.startswith(("usr/lib/systemd/user/", "usr/share/kio/servicemenus/")):
+                    asset = root / name
+                    asset.write_bytes(asset.read_bytes().replace(b"rQuickShare Native", b"rQuickShare"))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact = self.create(Path(temporary), restore_published_labels)
+            with self.assertRaises(package.PackageAssetMismatch):
+                package.verify(artifact, smoke=False)
+            self.assertEqual(package.verify(artifact, smoke=False, historical=True)["Version"], "1.0.0-1")
 
     def test_given_valid_archive_when_validated_as_library_then_stdout_stays_empty(self):
         # Library validation is not the human-facing CLI and must not corrupt caller tokens.

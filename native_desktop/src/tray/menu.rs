@@ -77,7 +77,7 @@ impl Action {
             Self::Compact => "Compact view",
             Self::Full => "Full view",
             Self::Settings => "Settings…",
-            Self::About => "About rQuickShare",
+            Self::About => "About rQuickShare Native",
             Self::Reconnect => "Reconnect service",
             Self::Hide => "Hide card",
             Self::Quit => "Quit panel",

@@ -116,7 +116,7 @@ impl Item {
     }
     #[zbus(property)]
     fn title(&self) -> &str {
-        "rQuickShare"
+        "rQuickShare Native"
     }
     #[zbus(property)]
     fn status(&self) -> &str {
@@ -139,7 +139,7 @@ impl Item {
         (
             ICON_NAME,
             Vec::new(),
-            "rQuickShare",
+            "rQuickShare Native",
             crate::i18n::label("Send and receive nearby files"),
         )
     }

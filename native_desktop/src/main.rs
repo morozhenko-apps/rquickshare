@@ -107,7 +107,7 @@ fn main() {
             RunError::Cli(error) => error.message,
             RunError::Gui(message) => message,
         };
-        eprintln!("rQuickShare: {message}");
+        eprintln!("rQuickShare Native: {message}");
         if let RunError::Cli(error) = error {
             // A failed activation is not retried just to display its own error.
             if !matches!(
@@ -476,7 +476,7 @@ fn run_gui(
                             let placed = if state.context { panel.tray_context(point) } else { panel.activate_at(point) };
                             if !placed {
                                 eprintln!(
-                                    "rQuickShare: Cannot place the card on an available monitor"
+                                    "rQuickShare Native: Cannot place the card on an available monitor"
                                 );
                             }
                         }
