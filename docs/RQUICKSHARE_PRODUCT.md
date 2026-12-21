@@ -28,3 +28,5 @@ Current limitations and work ownership are in [Status](RQUICKSHARE_STATUS.md). U
 ## rQuickShare Native display name
 
 Use **rQuickShare Native** in the launcher, tray, settings, Dolphin actions, package description and future release titles. Attribute the original rQuickShare by Martichou in the README. Keep package, executable, desktop and D-Bus identifiers, APT metadata identity and tag format stable. Historical verification admits only the exact published bytes of renamed assets for DEB versions 1.0.0-1 and 1.0.1-1. New packages must match the source assets. Display changes can be reverted independently of package identity.
+
+The rQuickShare Native mark is maintained in `native_desktop/assets/icons`. Use the 512-pixel PNG export to generate the existing package sizes. Preserve the icon theme name and admit historical icon bytes only for their published DEB versions.
