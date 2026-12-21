@@ -1,6 +1,6 @@
-# rQuickShare
+# rQuickShare Native
 
-**Share files, photos and text with nearby devices.** rQuickShare is a free, open-source desktop app built around the idea that moving something between your computer and your phone should be simple.
+**Share files, photos and text with nearby devices.** rQuickShare Native is a free, open-source Linux desktop app and an independently maintained fork of [rQuickShare by Martichou](https://github.com/Martichou/rquickshare).
 
 [Product page](https://morozhenko.com/en/rquickshare/) · [Download](https://morozhenko.com/rquickshare/install/linux) · [Report an issue](https://github.com/morozhenko-apps/rquickshare/issues)
 
@@ -10,7 +10,7 @@ I originally wanted a native way to share files between Linux and Android. I lik
 
 It made more sense to improve an open-source implementation than to start from zero just to solve the same problem. The goal is a straightforward desktop experience, with clear transfer status, sensible controls and fewer surprises.
 
-Linux and Android were the first priority, not the final limit. I'd like to bring rQuickShare to Windows and macOS as well. Those are plans, not supported downloads yet.
+Linux and Android were the first priority, not the final limit. I'd like to bring rQuickShare Native to Windows and macOS as well. Those are plans, not supported downloads yet.
 
 ## Features
 
@@ -28,11 +28,11 @@ The current native build is available as a **DEB package for Ubuntu 26.04 on x86
 
 **Desktop requirements:** KDE Plasma with a Wayland session and Layer Shell support. X11 sessions and standard GNOME sessions are not supported. Other Linux distributions and desktop environments have not been officially validated. The `--preview` option is for UI review only, not for sending or receiving files.
 
-**[Download rQuickShare for Linux](https://morozhenko.com/rquickshare/install/linux)**
+**[Download rQuickShare Native for Linux](https://morozhenko.com/rquickshare/install/linux)**
 
-After installation, open rQuickShare and make sure the required nearby discovery and connectivity permissions are enabled on both devices. Choose a compatible Android device and send a file or some text. Check the sender before accepting an incoming request.
+After installation, open rQuickShare Native and make sure the required nearby discovery and connectivity permissions are enabled on both devices. Choose a compatible Android device and send a file or some text. Check the sender before accepting an incoming request.
 
-Windows and macOS versions are planned, but there are no installers for them in this release. Android is currently the other device in the transfer, not a separate rQuickShare app you need to install.
+Windows and macOS versions are planned, but there are no installers for them in this release. Android is currently the other device in the transfer, not a separate rQuickShare Native app you need to install.
 
 ## Privacy and security
 
@@ -48,6 +48,6 @@ Bug reports and suggestions are welcome. I am not accepting unsolicited pull req
 
 ## Source and license
 
-rQuickShare is an independently maintained fork of [Martichou/rquickshare](https://github.com/Martichou/rquickshare). Credit to the original author and other contributors remains in place.
+rQuickShare Native is an independently maintained fork of [Martichou/rquickshare](https://github.com/Martichou/rquickshare). Credit to the original author and other contributors remains in place.
 
 The source is available under the [GNU General Public License v3.0](LICENSE).
