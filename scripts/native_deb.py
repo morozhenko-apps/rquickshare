@@ -40,6 +40,18 @@ for size, source in [(32, "32x32.png"), (128, "128x128.png"), (256, "128x128@2x.
 # Immutable historical package assets admitted only while verifying a previous
 # authenticated archive. New candidates must match the current source exactly.
 HISTORICAL_ASSET_SHA256 = {
+    ("1.0.0-1", "usr/share/icons/hicolor/32x32/apps/rquickshare.png"):
+        "f515c6f17de2f55da07e2e37a4f9b6573943cb28103a0600e30034666800c30c",
+    ("1.0.0-1", "usr/share/icons/hicolor/128x128/apps/rquickshare.png"):
+        "3617712b2506319bedbdd8f0b2fd6d8bcd62320c4518531daf53e56aefefdfb5",
+    ("1.0.0-1", "usr/share/icons/hicolor/256x256/apps/rquickshare.png"):
+        "24fbeec1d235ea1ec858c9cf6956026d13dedfc3383a09ddd7601a4c13c67a6f",
+    ("1.0.1-1", "usr/share/icons/hicolor/32x32/apps/rquickshare.png"):
+        "f515c6f17de2f55da07e2e37a4f9b6573943cb28103a0600e30034666800c30c",
+    ("1.0.1-1", "usr/share/icons/hicolor/128x128/apps/rquickshare.png"):
+        "3617712b2506319bedbdd8f0b2fd6d8bcd62320c4518531daf53e56aefefdfb5",
+    ("1.0.1-1", "usr/share/icons/hicolor/256x256/apps/rquickshare.png"):
+        "24fbeec1d235ea1ec858c9cf6956026d13dedfc3383a09ddd7601a4c13c67a6f",
     ("1.0.0-1", "usr/lib/systemd/user/rquickshare-daemon.service"):
         "c78a7b063be536ec078b68fc20f18ad361fab317ebbc13b3dc51c5fa5fd2a115",
     ("1.0.0-1", "usr/lib/systemd/user/rquickshare-desktop.service"):
