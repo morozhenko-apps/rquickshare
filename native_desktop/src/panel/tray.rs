@@ -294,6 +294,27 @@ pub(super) fn verify_tray_projection(panel: &Rc<Panel>) {
         .builder
         .object::<gtk::ScrolledWindow>("nearby-scroll")
         .unwrap();
+    if let Some(available) = panel.card_monitor_height() {
+        if panel.window.default_height() <= available {
+            assert_eq!(scroll.vscrollbar_policy(), gtk::PolicyType::Never);
+        }
+    }
+    // A real recipient list must recover scrollable policy, without changing
+    // the immutable daemon view cached by the panel.
+    let old_view = panel.model.borrow().state.view.clone().unwrap();
+    let mut populated = (*old_view).clone();
+    populated
+        .endpoints
+        .push(rqs_lib::service::client::state::Endpoint {
+            id: "fixture-device".into(),
+            name: "Example device".into(),
+        });
+    panel.model.borrow_mut().state.view = Some(Arc::new(populated));
+    panel.render();
+    assert_eq!(scroll.vscrollbar_policy(), gtk::PolicyType::Automatic);
+    panel.model.borrow_mut().state.view = Some(old_view);
+    panel.render();
+    super::tests::verify_nearby_empty_layout(panel);
     let (minimum, natural, _, _) = scroll.measure(gtk::Orientation::Vertical, 390);
     let content = panel
         .box_widget("nearby")

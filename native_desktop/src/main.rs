@@ -185,18 +185,36 @@ fn run_worker(mut options: Options) -> Result<(), RunError> {
         .map_err(|_| "Cannot create native runtime")?;
     let shutdown = runtime.block_on(async { lifecycle::Shutdown::new() })?;
     let process_stop = shutdown.stop.clone();
-    let result = (|| loop {
+    let result: Result<bool, &'static str> = (|| loop {
         if process_stop.is_cancelled() {
-            return Ok(());
+            return Ok(false);
         }
         let (reconnect, mode) = run_gui(&runtime, options.clone(), process_stop.clone())?;
         if !reconnect || process_stop.is_cancelled() {
-            return Ok(());
+            return Ok(false);
+        }
+        if !options.preview
+            && rqs_lib::service::process::packaged_executable_replaced(std::path::Path::new(
+                "/usr/bin/rquickshare",
+            ))
+        {
+            return Ok(true);
         }
         options.mode = mode;
     })();
+    let cancelled = process_stop.is_cancelled();
     runtime.block_on(shutdown.close());
-    result
+    drop(runtime);
+    drop(_ownership);
+    if result? && !cancelled {
+        use std::os::unix::process::CommandExt;
+        let error = std::process::Command::new("/usr/bin/rquickshare")
+            .arg("--service")
+            .exec();
+        eprintln!("Cannot start the updated native desktop: {}", error.kind());
+        return Err("Cannot start the updated native desktop".into());
+    }
+    Ok(())
 }
 async fn close_controller(controller: Option<PanelController>) {
     if let Some(controller) = controller {
@@ -224,8 +242,19 @@ fn run_gui(
                 let client = tokio::select! { biased;
                     _ = process_stop.cancelled() => None,
                     client = async {
-                        let stream = address.connect().await.ok()?;
-                        rqs_lib::service::activation::activate_daemon(stream, process_stop.clone()).await.ok()?;
+                        let stream = match address.connect().await {
+                            Ok(stream) => stream,
+                            Err(_) => {
+                                eprintln!("rQuickShare Native daemon: D-Bus activation: Connect/Unavailable");
+                                return None;
+                            }
+                        };
+                        if let Err(failure) = rqs_lib::service::activation::activate_daemon_detailed(stream, process_stop.clone()).await {
+                            if !process_stop.is_cancelled() {
+                                eprintln!("rQuickShare Native daemon: {failure}");
+                            }
+                            return None;
+                        }
                         NativeClient::connect(address.connect().await.ok()?).await.ok()
                     } => client,
                 }?;

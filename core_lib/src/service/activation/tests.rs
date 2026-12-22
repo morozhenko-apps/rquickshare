@@ -221,13 +221,19 @@ async fn given_owned_activation_connection_when_cancelled_before_or_during_start
                 cancel.cancel();
             }
             let stop = cancel.clone();
-            let task = tokio::spawn(async move { owned(connection, &broker, stop).await });
+            let task = tokio::spawn(async move { owned_detailed(connection, &broker, stop).await });
             // Act
             if admitted {
                 observed.await.unwrap();
                 cancel.cancel();
             }
-            assert_eq!(task.await.unwrap(), Err(ActivationError::Cancelled));
+            assert_eq!(
+                task.await.unwrap(),
+                Err(ActivationFailure::new(
+                    ActivationStage::Cancelled,
+                    ActivationError::Cancelled
+                ))
+            );
             // Assert: actual unique connection has left the real private broker.
             let observer = bus.client().await;
             let reply = observer
@@ -240,6 +246,117 @@ async fn given_owned_activation_connection_when_cancelled_before_or_during_start
     })
     .await;
 }
+#[test]
+fn broker_diagnostics_use_fixed_error_categories_without_echoing_details() {
+    use ActivationError::*;
+    assert_eq!(
+        broker_error("org.freedesktop.DBus.Error.UnknownMethod"),
+        Unsupported
+    );
+    assert_eq!(
+        broker_error("org.freedesktop.DBus.Error.InvalidArgs"),
+        Protocol
+    );
+    assert_eq!(
+        broker_error("org.freedesktop.DBus.Error.ServiceUnknown"),
+        Unavailable
+    );
+    assert_eq!(broker_error("org.example.Other"), Unavailable);
+}
+
+#[tokio::test]
+async fn detailed_failure_retains_the_failing_stage_and_safe_category() {
+    use ActivationError::*;
+    use ActivationStage as Stage;
+    let uid = rustix::process::geteuid().as_raw();
+    for (owners, supported, start, actual_uid, stage, kind) in [
+        (
+            vec![Err(Unavailable)],
+            Ok(true),
+            Ok(1),
+            uid,
+            Stage::InitialOwner,
+            Unavailable,
+        ),
+        (
+            vec![Ok(None)],
+            Ok(false),
+            Ok(1),
+            uid,
+            Stage::Capability,
+            Unsupported,
+        ),
+        (
+            vec![Ok(None)],
+            Err(Protocol),
+            Ok(1),
+            uid,
+            Stage::Capability,
+            Protocol,
+        ),
+        (
+            vec![Ok(None)],
+            Ok(true),
+            Err(Unavailable),
+            uid,
+            Stage::Start,
+            Unavailable,
+        ),
+        (vec![Ok(None)], Ok(true), Ok(7), uid, Stage::Start, Protocol),
+        (
+            vec![Ok(None), Ok(None)],
+            Ok(true),
+            Ok(1),
+            uid,
+            Stage::ActivatedOwner,
+            Unavailable,
+        ),
+        (
+            vec![Ok(Some("invalid"))],
+            Ok(true),
+            Ok(1),
+            uid,
+            Stage::ValidateOwner,
+            Protocol,
+        ),
+        (
+            vec![Ok(Some(":1.9"))],
+            Ok(true),
+            Ok(1),
+            uid ^ 1,
+            Stage::VerifyUid,
+            Protocol,
+        ),
+        (
+            vec![Ok(Some(":1.9")), Ok(Some(":1.10"))],
+            Ok(true),
+            Ok(1),
+            uid,
+            Stage::ConfirmOwner,
+            Unavailable,
+        ),
+    ] {
+        let fake = Fake {
+            owners: Mutex::new(
+                owners
+                    .into_iter()
+                    .map(|value| value.map(|name| name.map(str::to_owned)))
+                    .collect(),
+            ),
+            uid: actual_uid,
+            supported,
+            start,
+            calls: AtomicUsize::new(0),
+        };
+        let failure = ensure_detailed(&fake).await.unwrap_err();
+        assert_eq!(failure, ActivationFailure { stage, kind });
+        assert_eq!(
+            failure.to_string(),
+            format!("D-Bus activation: {stage:?}/{kind:?}")
+        );
+    }
+}
+
 #[test]
 fn given_broker_reply_when_sender_or_descriptors_are_wrong_then_activation_rejects_it() {
     // Arrange / Act / Assert
@@ -369,6 +486,48 @@ async fn given_packaged_desktop_activation_when_manager_admits_then_existing_des
         server.close().await.unwrap();
         drop(requests);
         manager.close().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn given_advertised_service_without_systemd_feature_when_checked_then_only_exact_target_is_supported(
+) {
+    crate::service::client::tests::scenario(async {
+        let desktop = crate::service::client::desktop::SERVICE;
+        for (target, other) in [(SERVICE, desktop), (desktop, SERVICE)] {
+            let bus = PrivateBus::with_advertised_service_without_systemd(target);
+            let connection = bus.client().await;
+            let broker = Bus {
+                connection: &connection,
+                target,
+            };
+            let features: zbus::zvariant::OwnedValue = broker
+                .call(
+                    "org.freedesktop.DBus.Properties",
+                    "Get",
+                    &(BROKER, "Features"),
+                )
+                .await
+                .unwrap()
+                .body()
+                .deserialize()
+                .unwrap();
+            assert!(!Vec::<String>::try_from(features)
+                .unwrap()
+                .iter()
+                .any(|feature| feature == "SystemdActivation"));
+            assert_eq!(broker.supported().await, Ok(true));
+            let unrelated = Bus {
+                connection: &connection,
+                target: other,
+            };
+            assert_eq!(unrelated.supported().await, Ok(false));
+            // The packaged executable fallback must not start an application.
+            assert_eq!(ensure(&broker).await, Err(ActivationError::Unavailable));
+            assert_eq!(broker.owner().await, Ok(None));
+            connection.close().await.unwrap();
+        }
     })
     .await;
 }
