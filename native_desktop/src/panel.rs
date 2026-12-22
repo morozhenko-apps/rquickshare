@@ -1400,13 +1400,16 @@ impl Panel {
         (width, height)
     }
     fn card_monitor_height(&self) -> Option<i32> {
-        self.window
-            .monitor()
-            .or_else(|| {
-                let surface = self.window.surface()?;
-                gtk::prelude::WidgetExt::display(&self.window).monitor_at_surface(&surface)
-            })
-            .map(|monitor| monitor.geometry().height())
+        (if self.layer {
+            self.window.monitor()
+        } else {
+            None
+        })
+        .or_else(|| {
+            let surface = self.window.surface()?;
+            gtk::prelude::WidgetExt::display(&self.window).monitor_at_surface(&surface)
+        })
+        .map(|monitor| monitor.geometry().height())
     }
     fn resize_to_content(&self) {
         // Keep the bottom toolbar visible on short monitors while using the
