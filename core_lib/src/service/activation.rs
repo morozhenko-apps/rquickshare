@@ -280,4 +280,6 @@ async fn activate(
     .await
 }
 #[cfg(test)]
+mod readiness_tests;
+#[cfg(test)]
 mod tests;

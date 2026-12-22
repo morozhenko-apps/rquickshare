@@ -164,11 +164,14 @@ jobs:
           - directory: core_lib
             clippy_args: "--all-features --all-targets"
             os: ubuntu-latest
+            timeout_minutes: 20
           - directory: app/main/src-tauri
             clippy_args: "--no-default-features --all-targets"
             os: ubuntu-24.04
+            # Allow the WebKit/Tauri test build to finish after a partial cache restore.
+            timeout_minutes: 35
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:

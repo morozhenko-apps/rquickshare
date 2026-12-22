@@ -219,7 +219,8 @@ class CIWorkflowPolicyTests(unittest.TestCase):
     def test_GivenOrdinaryCI_WhenParsed_ThenJobsRemainIndependentAndBounded(self):
         expected = [
             (self.preflight, dict(scope=5, rust_format=10, frontend=10,
-                                  core_tests=20, clippy=20, admission=5)),
+                                  core_tests=20,
+                                  clippy='${{ matrix.timeout_minutes }}', admission=5)),
             (self.gtk, dict(scope=5, native_gtk=30, admission=5)),
         ]
         for doc, budgets in expected:
@@ -242,6 +243,14 @@ class CIWorkflowPolicyTests(unittest.TestCase):
                 self.assertNotIn('${{ secrets.', str(doc))
                 self.assertEqual(doc['jobs']['admission']['if'], 'always()')
                 self.assertEqual(doc['concurrency']['cancel-in-progress'], 'true')
+        clippy = self.preflight['jobs']['clippy']
+        self.assertEqual(clippy['runs-on'], '${{ matrix.os }}')
+        self.assertEqual(clippy['strategy']['matrix'], {'include': [
+            {'directory': 'core_lib', 'clippy_args': '--all-features --all-targets',
+             'os': 'ubuntu-latest', 'timeout_minutes': '20'},
+            {'directory': 'app/main/src-tauri', 'clippy_args': '--no-default-features --all-targets',
+             'os': 'ubuntu-24.04', 'timeout_minutes': '35'},
+        ]})
         self.assertEqual(self.preflight['jobs']['admission']['needs'],
                          ['scope', 'rust_format', 'frontend', 'core_tests', 'clippy'])
         self.assertEqual(self.gtk['jobs']['admission']['needs'], ['scope', 'native_gtk'])
