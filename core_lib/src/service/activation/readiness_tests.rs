@@ -1,4 +1,9 @@
 //! Private-broker regression for activation during delayed service startup.
+use std::sync::Arc;
+
+use futures::StreamExt;
+use tokio::sync::{mpsc, Barrier};
+
 use super::*;
 use crate::service::{
     bus::{
@@ -10,9 +15,6 @@ use crate::service::{
         NativeClient,
     },
 };
-use futures::StreamExt;
-use std::sync::Arc;
-use tokio::sync::{mpsc, Barrier};
 
 async fn exercise(desktop: bool) {
     // All clients are real. Only the external systemd manager is simulated;
