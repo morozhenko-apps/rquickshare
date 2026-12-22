@@ -2,7 +2,7 @@
 
 ## Published and candidate versions
 
-Native Linux 1.0.0-1 is the published baseline. Version 1.0.1 is a security and stability maintenance candidate, not an additional platform release. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own version-specific changes; [open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the active product backlog.
+Native Linux 1.0.1-1 is the published baseline. Version 1.0.2-1 is the branding and release delivery maintenance candidate, not an additional platform release. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own version-specific changes; [open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the active product backlog.
 
 ## Known limitations
 
@@ -13,4 +13,4 @@ Neither issue is represented as fixed by the 1.0.1 maintenance scope. Preserve t
 
 ## Validation state
 
-The 1.0.1 release scope has prior stable regression/dependency review and native candidate evidence, including owner-reported installed smoke acceptance. Final applicable release checks and authorized signed-publication verification remain required. Broader Mode B coverage and upstream maintenance limitations remain open. The residual coverage audit is a separate post-1.0.1 engineering task; it is not evidence that all scenarios are already covered. See [Testing](RQUICKSHARE_TESTING.md) for evidence boundaries. Do not promote historical or source-only observations to current device acceptance.
+The 1.0.1 release scope has prior stable regression/dependency review and native candidate evidence, including owner-reported installed smoke acceptance. The 1.0.2 candidate requires its own applicable release checks, installed native acceptance and authorized signed-publication verification. Broader Mode B coverage and upstream maintenance limitations remain open. The residual coverage audit is a separate post-1.0.1 engineering task; it is not evidence that all scenarios are already covered. See [Testing](RQUICKSHARE_TESTING.md) for evidence boundaries. Do not promote historical or source-only observations to current device acceptance.
