@@ -14,8 +14,8 @@ spec.loader.exec_module(package)
 DEPENDENCIES = "systemd, libpam-systemd, dbus-user-session, bluez, xdg-desktop-portal, libgtk-4-1 (>= 4.12), libgtk4-layer-shell0 (>= 1.3), bubblewrap, glycin-loaders (>= 2.1)"
 
 
-def fields():
-    return {"Package": "rquickshare-native", "Version": "1.0.0-1", "Architecture": "amd64", "Depends": DEPENDENCIES, "Conflicts": "rquickshare", "Replaces": "rquickshare"}
+def fields(version="1.0.0-1"):
+    return {"Package": "rquickshare-native", "Version": version, "Architecture": "amd64", "Depends": DEPENDENCIES, "Conflicts": "rquickshare", "Replaces": "rquickshare"}
 
 
 class NativeDebTests(unittest.TestCase):
@@ -252,7 +252,7 @@ class NativeDebTests(unittest.TestCase):
                 with self.subTest(architecture=architecture, size=size), self.assertRaises(ValueError):
                     package.validate_elf(header[:size], architecture)
 
-    def create(self, directory, mutation=None):
+    def create(self, directory, mutation=None, version="1.0.0-1"):
         root = directory / "root"
         root.mkdir()
         for destination, (source, mode) in package.FILES.items():
@@ -262,7 +262,7 @@ class NativeDebTests(unittest.TestCase):
             target.chmod(mode)
         control = root / "DEBIAN"
         control.mkdir()
-        (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields() | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
+        (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields(version) | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
         (control / "control").chmod(0o644)
         for staged_directory in [root, *[path for path in root.rglob("*") if path.is_dir()]]:
             staged_directory.chmod(0o755)
@@ -297,17 +297,43 @@ class NativeDebTests(unittest.TestCase):
                         package.verify(artifact, smoke=False)
 
     def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
-        def restore_published_labels(root):
-            for name in package.FILES:
-                if name.startswith(("usr/lib/systemd/user/", "usr/share/kio/servicemenus/")):
-                    asset = root / name
-                    asset.write_bytes(asset.read_bytes().replace(b"rQuickShare Native", b"rQuickShare"))
+        historical_versions = ("1.0.0-1", "1.0.1-1")
+        required_historical_assets = {
+            "usr/share/icons/hicolor/32x32/apps/rquickshare.png",
+            "usr/share/icons/hicolor/128x128/apps/rquickshare.png",
+            "usr/share/icons/hicolor/256x256/apps/rquickshare.png",
+            "usr/lib/systemd/user/rquickshare-daemon.service",
+            "usr/lib/systemd/user/rquickshare-desktop.service",
+            "usr/share/kio/servicemenus/io.github.morozhenko_apps.RQuickShare.Send.desktop",
+        }
 
-        with tempfile.TemporaryDirectory() as temporary:
-            artifact = self.create(Path(temporary), restore_published_labels)
-            with self.assertRaises(package.PackageAssetMismatch):
-                package.verify(artifact, smoke=False)
-            self.assertEqual(package.verify(artifact, smoke=False, historical=True)["Version"], "1.0.0-1")
+        for version in historical_versions:
+            with self.subTest(version=version):
+                mapped_assets = {
+                    path for (asset_version, path) in package.HISTORICAL_ASSET_SHA256
+                    if asset_version == version
+                }
+                self.assertTrue(required_historical_assets <= mapped_assets)
+                for path in required_historical_assets:
+                    self.assertRegex(
+                        package.HISTORICAL_ASSET_SHA256[(version, path)],
+                        r"^[0-9a-f]{64}$",
+                    )
+
+                def restore_published_labels(root):
+                    for name in package.FILES:
+                        if name.startswith(("usr/lib/systemd/user/", "usr/share/kio/servicemenus/")):
+                            asset = root / name
+                            asset.write_bytes(asset.read_bytes().replace(b"rQuickShare Native", b"rQuickShare"))
+
+                with tempfile.TemporaryDirectory() as temporary:
+                    artifact = self.create(Path(temporary), restore_published_labels, version)
+                    with self.assertRaises(package.PackageAssetMismatch):
+                        package.verify(artifact, smoke=False)
+                    self.assertEqual(
+                        package.verify(artifact, smoke=False, historical=True)["Version"],
+                        version,
+                    )
 
     def test_given_valid_archive_when_validated_as_library_then_stdout_stays_empty(self):
         # Library validation is not the human-facing CLI and must not corrupt caller tokens.
