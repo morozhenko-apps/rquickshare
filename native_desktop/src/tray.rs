@@ -1,5 +1,7 @@
 //! Owned KDE tray registration. Coordinates are presentation hints only.
 
+use std::io::Cursor;
+
 use futures::StreamExt;
 use rqs_lib::service::process::BusAddress;
 use tokio::sync::mpsc;
@@ -10,10 +12,48 @@ use zbus::{fdo, message::Header, Connection};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const PATH: &str = "/StatusNotifierItem";
-pub const ICON_NAME: &str = "rquickshare";
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 type ToolTip<'a> = (&'a str, Pixmaps, &'a str, &'a str);
 pub mod menu;
+
+fn icon_pixmap(bytes: &'static [u8]) -> zbus::Result<(i32, i32, Vec<u8>)> {
+    let pixbuf = gdk_pixbuf::Pixbuf::from_read(Cursor::new(bytes))
+        .map_err(|_| zbus::Error::Failure("Tray icon asset is invalid".into()))?;
+    if !pixbuf.has_alpha() || pixbuf.n_channels() != 4 || pixbuf.bits_per_sample() != 8 {
+        return Err(zbus::Error::Failure(
+            "Tray icon asset has an unsupported pixel format".into(),
+        ));
+    }
+    let width = pixbuf.width() as usize;
+    let height = pixbuf.height() as usize;
+    let rowstride = pixbuf.rowstride() as usize;
+    let pixels = pixbuf.read_pixel_bytes();
+    let pixels = pixels.as_ref();
+    let mut argb = Vec::with_capacity(width * height * 4);
+    for row in 0..height {
+        let start = row * rowstride;
+        let end = start + width * 4;
+        let Some(source_row) = pixels.get(start..end) else {
+            return Err(zbus::Error::Failure(
+                "Tray icon asset has incomplete pixel data".into(),
+            ));
+        };
+        for rgba in source_row.chunks_exact(4) {
+            // StatusNotifierItem transfers ARGB32 bytes in network byte order.
+            argb.extend_from_slice(&[rgba[3], rgba[0], rgba[1], rgba[2]]);
+        }
+    }
+    Ok((width as i32, height as i32, argb))
+}
+
+fn icon_pixmaps() -> zbus::Result<Pixmaps> {
+    let assets: [&'static [u8]; 3] = [
+        &include_bytes!("../assets/icons/32x32.png")[..],
+        &include_bytes!("../assets/icons/128x128.png")[..],
+        &include_bytes!("../assets/icons/128x128@2x.png")[..],
+    ];
+    assets.into_iter().map(icon_pixmap).collect()
+}
 async fn authenticate(connection: &Connection, header: &Header<'_>) -> fdo::Result<()> {
     authenticate_uid(connection, header, rustix::process::geteuid().as_raw()).await
 }
@@ -52,6 +92,7 @@ pub struct TrayState {
 
 struct Item {
     updates: watch::Sender<TrayState>,
+    icon_pixmaps: Pixmaps,
 }
 impl Item {
     async fn activate_checked(
@@ -124,7 +165,12 @@ impl Item {
     }
     #[zbus(property)]
     fn icon_name(&self) -> &str {
-        ICON_NAME
+        // Use bundled pixmaps so a stale theme icon cannot override the product mark.
+        ""
+    }
+    #[zbus(property)]
+    fn icon_pixmap(&self) -> Pixmaps {
+        self.icon_pixmaps.clone()
     }
     #[zbus(property)]
     fn item_is_menu(&self) -> bool {
@@ -137,8 +183,8 @@ impl Item {
     #[zbus(property)]
     fn tool_tip(&self) -> ToolTip<'_> {
         (
-            ICON_NAME,
-            Vec::new(),
+            "",
+            self.icon_pixmaps.clone(),
             "rQuickShare Native",
             crate::i18n::label("Send and receive nearby files"),
         )
@@ -175,11 +221,13 @@ impl Tray {
         let (updates, receiver) = watch::channel(TrayState::default());
         let (menu_state, mut menu_updates) = watch::channel(menu::State::default());
         let (actions, commands) = mpsc::channel(8);
+        let icon_pixmaps = icon_pixmaps()?;
         let connection = rqs_lib::service::bus::connection_builder(stream)
             .serve_at(
                 PATH,
                 Item {
                     updates: updates.clone(),
+                    icon_pixmaps,
                 },
             )?
             .serve_at(

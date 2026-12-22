@@ -51,6 +51,7 @@ async fn given_private_kde_watcher_when_registered_activated_and_lost_then_lates
     );
     let description = Item {
         updates: watch::channel(TrayState::default()).0,
+        icon_pixmaps: icon_pixmaps().unwrap(),
     };
     assert_eq!(
         description.tool_tip().3,
@@ -59,8 +60,22 @@ async fn given_private_kde_watcher_when_registered_activated_and_lost_then_lates
     assert!(!item.get_property::<bool>("ItemIsMenu").await.unwrap());
     assert_eq!(
         item.get_property::<String>("IconName").await.unwrap(),
-        "rquickshare"
+        ""
     );
+    let pixmaps = item.get_property::<Pixmaps>("IconPixmap").await.unwrap();
+    assert_eq!(
+        pixmaps
+            .iter()
+            .map(|(width, height, bytes)| (*width, *height, bytes.len()))
+            .collect::<Vec<_>>(),
+        vec![
+            (32, 32, 32 * 32 * 4),
+            (128, 128, 128 * 128 * 4),
+            (256, 256, 256 * 256 * 4),
+        ]
+    );
+    assert_eq!(description.tool_tip().0, "");
+    assert_eq!(description.tool_tip().1, description.icon_pixmaps);
     assert_eq!(
         item.get_property::<zbus::zvariant::OwnedObjectPath>("Menu")
             .await
