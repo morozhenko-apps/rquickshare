@@ -224,8 +224,19 @@ fn run_gui(
                 let client = tokio::select! { biased;
                     _ = process_stop.cancelled() => None,
                     client = async {
-                        let stream = address.connect().await.ok()?;
-                        rqs_lib::service::activation::activate_daemon(stream, process_stop.clone()).await.ok()?;
+                        let stream = match address.connect().await {
+                            Ok(stream) => stream,
+                            Err(_) => {
+                                eprintln!("rQuickShare Native daemon: D-Bus activation: Connect/Unavailable");
+                                return None;
+                            }
+                        };
+                        if let Err(failure) = rqs_lib::service::activation::activate_daemon_detailed(stream, process_stop.clone()).await {
+                            if !process_stop.is_cancelled() {
+                                eprintln!("rQuickShare Native daemon: {failure}");
+                            }
+                            return None;
+                        }
                         NativeClient::connect(address.connect().await.ok()?).await.ok()
                     } => client,
                 }?;
