@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 from native_release_tag import tag_from_version
 from native_release_transport import notes_for, package_name
@@ -47,12 +48,16 @@ def gh(*args):
     return result.returncode, result.stdout
 
 
+class InventoryUnavailable(ValueError):
+    pass
+
+
 def read(call, repo, tag, title, expected_body):
     matches = []
     for page in range(1, 101):
         code, raw = call("api", "--method", "GET", f"repos/{repo}/releases?per_page=100&page={page}")
         if code:
-            raise ValueError("Release inventory unavailable")
+            raise InventoryUnavailable("Release inventory unavailable")
         rows = json.loads(raw)
         if not isinstance(rows, list) or len(rows) > 100 or any(not isinstance(row, dict) for row in rows):
             raise ValueError("Malformed release inventory")
@@ -85,10 +90,25 @@ def deliver(call, repo, version, revision, note):
     with tempfile.TemporaryDirectory(prefix="rqs-notes-") as temp:
         path = Path(temp) / "notes.txt"
         path.write_text(expected, encoding="utf-8")
-        call("release", "create", tag, "--repo", repo, "--verify-tag",
-             "--title", title, "--notes-file", str(path))
-    if not read(call, repo, tag, title, expected):
-        raise ValueError("Text-only release creation not confirmed")
+        try:
+            create_code, _ = call("release", "create", tag, "--repo", repo, "--verify-tag",
+                                  "--title", title, "--notes-file", str(path))
+        except subprocess.TimeoutExpired:
+            create_code = None
+    # Reconcile ambiguous creation without repeating a mutation.
+    for attempt in range(5):
+        try:
+            if read(call, repo, tag, title, expected):
+                return
+        except (InventoryUnavailable, subprocess.TimeoutExpired):
+            pass
+        if attempt < 4:
+            time.sleep(3)
+    if create_code is None:
+        raise ValueError("Release creation timed out; readback not confirmed")
+    if create_code:
+        raise ValueError("Release creation returned failure; readback not confirmed")
+    raise ValueError("Release creation returned success; readback not confirmed")
 
 
 def main():
@@ -100,8 +120,19 @@ def main():
     args = parser.parse_args()
     try:
         deliver(gh, args.repository, args.version, args.revision, notes_for(args.notes, args.version)["en"])
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        parser.exit(2, "Native release metadata not verified.\n")
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
+        # Only fixed diagnostic categories are safe for public CI logs.
+        safe = {
+            "Oversized GitHub response", "Release inventory unavailable",
+            "Malformed release inventory", "Incomplete release inventory",
+            "Ambiguous release metadata", "Conflicting existing release metadata",
+            "Invalid repository identity",
+            "Release creation timed out; readback not confirmed",
+            "Release creation returned failure; readback not confirmed",
+            "Release creation returned success; readback not confirmed",
+        }
+        detail = str(error) if str(error) in safe else "Invalid input or command execution failure"
+        parser.exit(2, f"Native release metadata not verified: {detail}.\n")
     print("Native text-only release metadata verified.")
 
 
