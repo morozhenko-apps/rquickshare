@@ -10,10 +10,15 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Rows {
     entries: BTreeMap<(String, String), Entry>,
+    nearby_placeholder: bool,
 }
 impl Rows {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
+        self.nearby_placeholder = true;
+    }
+    pub(super) fn nearby_placeholder(&self) -> bool {
+        self.nearby_placeholder
     }
 }
 
@@ -792,6 +797,7 @@ impl Panel {
                 used.insert((page.to_owned(), transfer.transfer.id().to_owned()));
             }
         }
+        rows.nearby_placeholder = pages["nearby"].is_empty();
         for (page, title) in [
             (
                 "nearby",

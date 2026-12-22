@@ -788,6 +788,50 @@ fn given_actual_builder_and_untrusted_details_when_rendered_then_preview_is_iner
     panel.close(); // Explicit Quit and the application cleanup may both close the panel.
 }
 
+// Exercise the real wrapping label with prepared-file controls visible;
+// no selection authority or transfer is fabricated in this presentation test.
+pub(super) fn verify_nearby_empty_layout(panel: &Rc<Panel>) {
+    let scroll = panel
+        .builder
+        .object::<gtk::ScrolledWindow>("nearby-scroll")
+        .unwrap();
+    let row = panel
+        .box_widget("nearby")
+        .first_child()
+        .and_downcast::<gtk::Box>()
+        .unwrap();
+    let caption = row.first_child().and_downcast::<gtk::Label>().unwrap();
+    let original = caption.label();
+    let source = panel.box_widget("source");
+    let source_visible = source.is_visible();
+    source.set_visible(true);
+    for text in [
+        "No nearby devices.",
+        "Устройств поблизости нет. Включите видимость на принимающем устройстве.",
+    ] {
+        caption.set_label(text);
+        panel.resize_to_content();
+        paint_card(panel, "empty-prepared-layout", true);
+        let width = caption.width();
+        assert!(width > 0);
+        let natural = caption.measure(gtk::Orientation::Vertical, width).1;
+        assert!(caption.height() >= natural, "wrapped caption must not clip");
+        assert!(source.height() > 0, "prepared controls remain visible");
+        if scroll.vscrollbar_policy() == gtk::PolicyType::Never {
+            let adjustment = scroll.vadjustment();
+            assert!(
+                adjustment.upper() <= adjustment.page_size() + 1.0,
+                "empty caption must not require scrolling when it fits"
+            );
+        }
+        let minimum_width = panel.window.measure(gtk::Orientation::Horizontal, -1).0;
+        assert!(panel.window.default_width() >= minimum_width);
+    }
+    caption.set_label(&original);
+    source.set_visible(source_visible);
+    panel.resize_to_content();
+}
+
 // Optional actual-widget frames; no connected writer, timer-based state or daemon transfer fixture.
 pub(super) fn capture_card(panel: &Rc<Panel>, name: &str) {
     paint_card(panel, name, false);

@@ -1389,27 +1389,54 @@ impl Panel {
     fn resize_to_content(&self) {
         // Keep the bottom toolbar visible on short monitors while using the
         // available vertical space for expanded details on larger monitors.
-        if let Some(monitor) = self.window.monitor() {
-            if let Some(scroll) = self.builder.object::<gtk::ScrolledWindow>("nearby-scroll") {
-                scroll.set_max_content_height(
-                    monitor
-                        .geometry()
-                        .height()
-                        .saturating_sub(220)
-                        .clamp(120, 760),
-                );
+        let monitor_height = self
+            .window
+            .monitor()
+            .map(|monitor| monitor.geometry().height());
+        let scroll = self.builder.object::<gtk::ScrolledWindow>("nearby-scroll");
+        if let Some(scroll) = &scroll {
+            if let Some(height) = monitor_height {
+                scroll.set_max_content_height(height.saturating_sub(220).clamp(120, 760));
+            }
+            // An empty caption is ordinary wrapping text, not a list that
+            // needs a scrollbar. Let GTK include its minimum height in the
+            // window request, then fall back to scrolling on short monitors.
+            scroll.set_policy(
+                gtk::PolicyType::Never,
+                if self.rows.borrow().nearby_placeholder() && monitor_height.is_some() {
+                    gtk::PolicyType::Never
+                } else {
+                    gtk::PolicyType::Automatic
+                },
+            );
+        }
+        let measure = || {
+            self.window.set_default_size(420, 1);
+            // At high text scaling the toolbar can need more than the nominal
+            // width. Measuring height below the GTK minimum clips or warns.
+            let width = self
+                .window
+                .measure(gtk::Orientation::Horizontal, -1)
+                .0
+                .max(420);
+            let height = self
+                .window
+                .measure(gtk::Orientation::Vertical, width)
+                .1
+                .max(1);
+            (width, height)
+        };
+        let (mut width, mut height) = measure();
+        if let Some(scroll) = &scroll {
+            if scroll.vscrollbar_policy() == gtk::PolicyType::Never
+                && monitor_height.is_some_and(|available| height > available)
+            {
+                scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+                (width, height) = measure();
             }
         }
-        // Request natural height after each transfer-expander layout change,
-        // not only after a new daemon snapshot arrives.
-        self.window.set_default_size(420, 1);
-        let height = self
-            .window
-            .measure(gtk::Orientation::Vertical, 420)
-            .1
-            .max(1);
         self.clamp_moved_surface(height);
-        self.window.set_default_size(420, height);
+        self.window.set_default_size(width, height);
         if std::env::var_os("RQUICKSHARE_UI_DEBUG").is_some() {
             eprintln!(
                 "rquickshare-ui: height={height} scroll_max={} pinned={} visible={}",
