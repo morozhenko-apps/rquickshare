@@ -1,0 +1,155 @@
+#!/bin/sh
+# One-time migration of already-running, package-owned 1.0.2 workers.
+# Do not manage inactive user services or alter login enablement.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+PROC_ROOT=/proc
+
+# dpkg invokes configure with the most recently configured version.
+[ "${1:-}" = configure ] && [ "${2:-}" = 1.0.2-1 ] || exit 0
+[ -z "${DPKG_ROOT:-}" ] || exit 0
+
+daemon=rquickshare-daemon.service
+desktop=rquickshare-desktop.service
+daemon_exe=/usr/libexec/rquickshare-daemon
+desktop_exe=/usr/bin/rquickshare
+
+# Only a fixed executable in the system package is eligible. A stale
+# unlinked executable retains its inode via /proc/PID/exe.
+worker_uid() {
+    proc=$1
+    executable=$2
+    link=$(readlink "$proc/exe") || return 1
+    case "$link" in
+        "$executable"|"$executable (deleted)") ;;
+        *) return 1 ;;
+    esac
+    [ "$(stat -Lc '%u' "$proc/exe")" = 0 ] || return 1
+    owner=$(stat -c '%u' "$proc") || return 1
+    case "$owner" in ''|0|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$owner"
+}
+
+is_stale() {
+    running=$(stat -Lc '%d:%i' "$1/exe") || return 1
+    installed=$(stat -Lc '%d:%i' "$2") || return 1
+    [ "$running" != "$installed" ]
+}
+
+# Select user managers only for owners of verified stale package workers.
+# No PID is ever signalled directly; systemd owns the stop/restart transaction.
+owners=
+for proc in "$PROC_ROOT"/[0-9]*; do
+    [ -d "$proc" ] || continue
+    for executable in "$daemon_exe" "$desktop_exe"; do
+        if owner=$(worker_uid "$proc" "$executable" 2>/dev/null) &&
+           is_stale "$proc" "$executable" 2>/dev/null; then
+            case " $owners " in
+                *" $owner "*) ;;
+                *) owners="$owners $owner" ;;
+            esac
+        fi
+    done
+done
+[ -n "$owners" ] || exit 0
+
+# Respect administrator service policy; never force a prohibited restart.
+if [ -x /usr/sbin/policy-rc.d ]; then
+    for unit in "$daemon" "$desktop"; do
+        status=0
+        /usr/sbin/policy-rc.d "$unit" restart >/dev/null 2>&1 || status=$?
+        case "$status" in
+            0|104) ;;
+            *) echo "rQuickShare Native: package-owner restart deferred by local policy." >&2; exit 0 ;;
+        esac
+    done
+fi
+
+failed=0
+for owner in $owners; do
+    sessions=$(loginctl show-user "$owner" --property=Sessions --value 2>/dev/null) || sessions=
+    state=$(loginctl show-user "$owner" --property=State --value 2>/dev/null) || state=
+    case "$state" in active|online) ;; *) sessions= ;; esac
+    if [ -z "$sessions" ]; then
+        echo "rQuickShare Native: stale worker has no confirmed login session; restart deferred." >&2
+        continue
+    fi
+    account=$(getent passwd "$owner" | cut -d: -f1)
+    case "$account" in
+        ''|*[!a-zA-Z0-9_.-]*)
+            echo "rQuickShare Native: cannot resolve the package session owner." >&2
+            failed=1
+            continue ;;
+    esac
+    machine="$account@.host"
+    # Check every active unit before requesting the grouped transaction.
+    # Refuse local overrides or unexpected executables, even under the same UID.
+    set --
+    safe=1
+    for unit in "$desktop" "$daemon"; do
+        state=$(systemctl --no-ask-password --user --machine="$machine" show "$unit" --property=ActiveState --value 2>/dev/null) || {
+            safe=0; break;
+        }
+        case "$state" in
+            inactive|failed) continue ;;
+            active) ;;
+            *) safe=0; break ;;
+        esac
+        fragment=$(systemctl --no-ask-password --user --machine="$machine" show "$unit" --property=FragmentPath --value 2>/dev/null) || {
+            safe=0; break;
+        }
+        dropins=$(systemctl --no-ask-password --user --machine="$machine" show "$unit" --property=DropInPaths --value 2>/dev/null) || {
+            safe=0; break;
+        }
+        [ "$fragment" = "/usr/lib/systemd/user/$unit" ] &&
+            [ -z "$dropins" ] || { safe=0; break; }
+        pid=$(systemctl --no-ask-password --user --machine="$machine" show "$unit" --property=MainPID --value 2>/dev/null) || {
+            safe=0; break;
+        }
+        case "$pid" in ''|0|*[!0-9]*) safe=0; break ;; esac
+        case "$unit" in "$desktop") executable=$desktop_exe ;; *) executable=$daemon_exe ;; esac
+        actual=$(worker_uid "$PROC_ROOT/$pid" "$executable" 2>/dev/null) || actual=
+        [ "$actual" = "$owner" ] || { safe=0; break; }
+        set -- "$@" "$unit"
+    done
+    if [ "$safe" != 1 ] || [ "$#" = 0 ]; then
+        echo "rQuickShare Native: cannot confirm ownership of stale session workers; restart deferred." >&2
+        failed=1
+        continue
+    fi
+    # The packaged units handle SIGTERM and join owned work. Active transfers
+    # may be interrupted for this migration only. try-restart never enables
+    # inactive units; ordering comes from the existing unit dependencies.
+    if ! timeout 120s systemctl --no-ask-password --user --machine="$machine" --job-mode=fail try-restart "$@" >/dev/null 2>&1; then
+        echo "rQuickShare Native: session restart was not confirmed; finish it before using the updated package." >&2
+        failed=1
+        continue
+    fi
+    # Confirm that every originally active worker now has the installed inode.
+    for unit in "$@"; do
+        pid=$(systemctl --no-ask-password --user --machine="$machine" show "$unit" --property=MainPID --value 2>/dev/null) || pid=
+        case "$pid" in ''|0|*[!0-9]*) failed=1; continue ;; esac
+        case "$unit" in "$desktop") executable=$desktop_exe ;; *) executable=$daemon_exe ;; esac
+        actual=$(worker_uid "$PROC_ROOT/$pid" "$executable" 2>/dev/null) || actual=
+        current=$(stat -Lc '%d:%i' "$PROC_ROOT/$pid/exe" 2>/dev/null) || current=
+        installed=$(stat -Lc '%d:%i' "$executable" 2>/dev/null) || installed=
+        if [ "$actual" != "$owner" ] || [ -z "$current" ] || [ "$current" != "$installed" ]; then
+            echo "rQuickShare Native: installed worker replacement was not confirmed." >&2
+            failed=1
+        fi
+    done
+    # A manually launched stale worker is not covered by the verified unit
+    # transaction. Detect it without targeting an unverified process.
+    for proc in "$PROC_ROOT"/[0-9]*; do
+        [ -d "$proc" ] || continue
+        for executable in "$daemon_exe" "$desktop_exe"; do
+            actual=$(worker_uid "$proc" "$executable" 2>/dev/null) || actual=
+            if [ "$actual" = "$owner" ] && is_stale "$proc" "$executable" 2>/dev/null; then
+                echo "rQuickShare Native: a stale session worker remains; restart required." >&2
+                failed=1
+            fi
+        done
+    done
+done
+exit "$failed"
