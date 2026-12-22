@@ -374,7 +374,8 @@ async fn given_packaged_desktop_activation_when_manager_admits_then_existing_des
 }
 
 #[tokio::test]
-async fn given_advertised_service_without_systemd_feature_when_checked_then_only_exact_target_is_supported() {
+async fn given_advertised_service_without_systemd_feature_when_checked_then_only_exact_target_is_supported(
+) {
     crate::service::client::tests::scenario(async {
         let desktop = crate::service::client::desktop::SERVICE;
         for (target, other) in [(SERVICE, desktop), (desktop, SERVICE)] {
@@ -385,7 +386,11 @@ async fn given_advertised_service_without_systemd_feature_when_checked_then_only
                 target,
             };
             let features: zbus::zvariant::OwnedValue = broker
-                .call("org.freedesktop.DBus.Properties", "Get", &(BROKER, "Features"))
+                .call(
+                    "org.freedesktop.DBus.Properties",
+                    "Get",
+                    &(BROKER, "Features"),
+                )
                 .await
                 .unwrap()
                 .body()
