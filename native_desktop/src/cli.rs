@@ -109,7 +109,7 @@ fn hex(byte: u8) -> Option<u8> {
 }
 
 pub async fn ensure_gui(address: &BusAddress) -> Result<(), &'static str> {
-    rqs_lib::service::activation::activate_desktop(
+    rqs_lib::service::activation::activate_desktop_detailed(
         address
             .connect()
             .await
@@ -117,7 +117,19 @@ pub async fn ensure_gui(address: &BusAddress) -> Result<(), &'static str> {
         tokio_util::sync::CancellationToken::new(),
     )
     .await
-    .map_err(|_| "Native panel could not start. Check installation and desktop session support.")
+    .map_err(|failure| {
+        eprintln!("rQuickShare Native: {failure}");
+        activation_message(failure.kind)
+    })
+}
+fn activation_message(kind: rqs_lib::service::activation::ActivationError) -> &'static str {
+    use rqs_lib::service::activation::ActivationError::*;
+    match kind {
+        Unsupported => "Native panel activation is unsupported. Check the installed D-Bus service.",
+        Unavailable => "Native panel unavailable. Check installation and session services.",
+        Protocol => "Native panel activation returned an invalid response. Check the session bus.",
+        Cancelled => "Native panel activation cancelled.",
+    }
 }
 pub async fn open(address: &BusAddress) -> Result<(), &'static str> {
     ensure_gui(address).await?;
@@ -229,6 +241,15 @@ fn message(error: DesktopError) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activation_categories_have_distinct_actionable_messages() {
+        use rqs_lib::service::activation::ActivationError::*;
+        let messages = [Unsupported, Unavailable, Protocol, Cancelled].map(activation_message);
+        assert!(messages[0].contains("unsupported"));
+        assert!(messages[1].contains("unavailable"));
+        assert!(messages[2].contains("invalid response"));
+        assert!(messages[3].contains("cancelled"));
+    }
     #[test]
     fn given_percent_encoded_unix_filename_when_cli_parses_then_exact_bytes_survive_and_foreign_uris_fail(
     ) {
