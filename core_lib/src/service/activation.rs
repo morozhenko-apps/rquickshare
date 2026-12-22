@@ -1,7 +1,7 @@
 //! Explicit installed-daemon activation. Never owns or stops the shared process.
 use tokio::net::UnixStream;
 use tokio_util::sync::CancellationToken;
-use zbus::{zvariant::OwnedValue, Connection, Message};
+use zbus::{Connection, Message};
 
 use super::bus::{connection_builder, SERVICE};
 const BROKER: &str = "org.freedesktop.DBus";
@@ -104,21 +104,13 @@ impl Broker for Bus<'_> {
             .map_err(|_| ActivationError::Protocol)
     }
     async fn supported(&self) -> Result<bool, ActivationError> {
-        let reply = self
-            .call(
-                "org.freedesktop.DBus.Properties",
-                "Get",
-                &(BROKER, "Features"),
-            )
-            .await?;
-        let value: OwnedValue = reply
+        let names: Vec<String> = self
+            .call(BROKER, "ListActivatableNames", &())
+            .await?
             .body()
             .deserialize()
             .map_err(|_| ActivationError::Protocol)?;
-        let features = Vec::<String>::try_from(value).map_err(|_| ActivationError::Protocol)?;
-        Ok(features
-            .iter()
-            .any(|feature| feature == "SystemdActivation"))
+        Ok(names.iter().any(|name| name == self.target))
     }
     async fn start(&self) -> Result<u32, ActivationError> {
         self.call(BROKER, "StartServiceByName", &(self.target, 0u32))
