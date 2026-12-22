@@ -296,14 +296,30 @@ mod executable_generation_tests {
         let running = directory.path().join("running");
         std::fs::write(&installed, b"old").unwrap();
         std::fs::hard_link(&installed, &running).unwrap();
-        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Current);
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Current
+        );
         let candidate = directory.path().join("candidate");
         std::fs::write(&candidate, b"new").unwrap();
         std::fs::rename(candidate, &installed).unwrap();
-        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Replaced);
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Replaced
+        );
         std::fs::remove_file(&installed).unwrap();
-        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Unknown);
-        assert_eq!(executable_generation(&running, directory.path()), ExecutableGeneration::Unknown);
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Unknown
+        );
+        assert_eq!(
+            executable_generation(&running, directory.path()),
+            ExecutableGeneration::Unknown
+        );
+        assert_eq!(
+            executable_generation(&installed, &running),
+            ExecutableGeneration::Unknown
+        );
     }
 }
 
