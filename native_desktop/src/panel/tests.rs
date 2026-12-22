@@ -842,6 +842,15 @@ pub(super) fn verify_nearby_empty_layout(panel: &Rc<Panel>) {
         caption.set_label(text);
         let (width, height) = fit_card(&window, Some(&scroll), true, Some(available));
         window.set_default_size(width, height);
+        paint_window(
+            &window,
+            &format!("empty-prepared-layout-first-{index}"),
+            true,
+        );
+        // Match the production one-shot reconciliation after GTK realizes
+        // the font/style change and the first frame has been allocated.
+        let (width, height) = fit_card(&window, Some(&scroll), true, Some(available));
+        window.set_default_size(width, height);
         paint_window(&window, &format!("empty-prepared-layout-{index}"), true);
         let width = caption.width();
         assert!(width > 0);
@@ -861,6 +870,13 @@ pub(super) fn verify_nearby_empty_layout(panel: &Rc<Panel>) {
     assert_eq!(scroll.vscrollbar_policy(), gtk::PolicyType::Automatic);
     gtk::style_context_remove_provider_for_display(&display, &provider);
     window.destroy();
+    panel.resize_to_content();
+    paint_card(panel, "empty-actual-panel", true);
+    paint_card(panel, "empty-actual-panel-reconciled", true);
+    assert!(
+        panel.layout_tick.borrow().is_none(),
+        "one-shot layout callback must finish"
+    );
 }
 
 // Optional actual-widget frames; no connected writer, timer-based state or daemon transfer fixture.

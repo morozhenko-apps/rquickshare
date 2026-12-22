@@ -161,6 +161,7 @@ pub struct Panel {
     login: RefCell<Option<crate::login::Handle>>,
     sending: gtk::PopoverMenu,
     visibility_tick: RefCell<Option<glib::SourceId>>,
+    layout_tick: RefCell<Option<gtk::TickCallbackId>>,
     backdrop: backdrop::Backdrop,
     curtain: gtk::Button,
     input_task: RefCell<Option<glib::JoinHandle<()>>>,
@@ -555,6 +556,7 @@ impl Panel {
             login: RefCell::new(None),
             sending: gtk::PopoverMenu::from_model(None::<&gio::MenuModel>),
             visibility_tick: RefCell::new(None),
+            layout_tick: RefCell::new(None),
             backdrop,
             curtain,
             input_task: RefCell::new(None),
@@ -849,6 +851,9 @@ impl Panel {
             return;
         }
         if let Some(tick) = self.visibility_tick.borrow_mut().take() {
+            tick.remove();
+        }
+        if let Some(tick) = self.layout_tick.borrow_mut().take() {
             tick.remove();
         }
         self.preview_image.cancel();
@@ -1445,7 +1450,32 @@ impl Panel {
         })
         .map(|monitor| monitor.geometry().height())
     }
-    fn resize_to_content(&self) {
+    fn resize_to_content(self: &Rc<Self>) {
+        self.resize_to_content_now();
+        // GTK may resolve the new font/style and child minimum width during
+        // allocation. Reconcile once after a completed frame, coalescing
+        // renders; do not keep polling or resize on every animation frame.
+        if self.layout_tick.borrow().is_some() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let first = Cell::new(true);
+        let tick = self.window.add_tick_callback(move |_, _| {
+            let Some(panel) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if first.replace(false) {
+                return glib::ControlFlow::Continue;
+            }
+            panel.layout_tick.borrow_mut().take();
+            if !panel.model.borrow().closing {
+                panel.resize_to_content_now();
+            }
+            glib::ControlFlow::Break
+        });
+        *self.layout_tick.borrow_mut() = Some(tick);
+    }
+    fn resize_to_content_now(&self) {
         let scroll = self.builder.object::<gtk::ScrolledWindow>("nearby-scroll");
         let (width, height) = fit_card(
             &self.window,
