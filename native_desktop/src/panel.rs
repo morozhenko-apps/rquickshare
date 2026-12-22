@@ -181,6 +181,50 @@ fn card() -> gtk::Box {
     row.add_css_class("device-row");
     row
 }
+fn measured_card_size(window: &gtk::Window) -> (i32, i32) {
+    // At high text scaling the toolbar can need more than the nominal width.
+    let width = window.measure(gtk::Orientation::Horizontal, -1).0.max(420);
+    let height = window.measure(gtk::Orientation::Vertical, width).1.max(1);
+    (width, height)
+}
+
+fn fit_card(
+    window: &gtk::Window,
+    scroll: Option<&gtk::ScrolledWindow>,
+    nearby_placeholder: bool,
+    monitor_height: Option<i32>,
+) -> (i32, i32) {
+    if let Some(scroll) = scroll {
+        if let Some(height) = monitor_height {
+            scroll.set_max_content_height(height.saturating_sub(220).clamp(120, 760));
+        }
+        // An empty caption is ordinary wrapping text. Let GTK include its
+        // minimum height, then fall back to scrolling on short monitors.
+        scroll.set_policy(
+            gtk::PolicyType::Never,
+            if nearby_placeholder && monitor_height.is_some() {
+                gtk::PolicyType::Never
+            } else {
+                gtk::PolicyType::Automatic
+            },
+        );
+    }
+    let measure = || {
+        window.set_default_size(420, 1);
+        measured_card_size(window)
+    };
+    let (mut width, mut height) = measure();
+    if let Some(scroll) = scroll {
+        if scroll.vscrollbar_policy() == gtk::PolicyType::Never
+            && monitor_height.is_some_and(|available| height > available)
+        {
+            scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+            (width, height) = measure();
+        }
+    }
+    (width, height)
+}
+
 fn clear(container: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
@@ -1387,17 +1431,7 @@ impl Panel {
         self.resize_to_content();
     }
     fn measured_card_size(&self) -> (i32, i32) {
-        let width = self
-            .window
-            .measure(gtk::Orientation::Horizontal, -1)
-            .0
-            .max(420);
-        let height = self
-            .window
-            .measure(gtk::Orientation::Vertical, width)
-            .1
-            .max(1);
-        (width, height)
+        measured_card_size(&self.window)
     }
     fn card_monitor_height(&self) -> Option<i32> {
         (if self.layer {
@@ -1412,41 +1446,13 @@ impl Panel {
         .map(|monitor| monitor.geometry().height())
     }
     fn resize_to_content(&self) {
-        // Keep the bottom toolbar visible on short monitors while using the
-        // available vertical space for expanded details on larger monitors.
-        let monitor_height = self.card_monitor_height();
         let scroll = self.builder.object::<gtk::ScrolledWindow>("nearby-scroll");
-        if let Some(scroll) = &scroll {
-            if let Some(height) = monitor_height {
-                scroll.set_max_content_height(height.saturating_sub(220).clamp(120, 760));
-            }
-            // An empty caption is ordinary wrapping text, not a list that
-            // needs a scrollbar. Let GTK include its minimum height in the
-            // window request, then fall back to scrolling on short monitors.
-            scroll.set_policy(
-                gtk::PolicyType::Never,
-                if self.rows.borrow().nearby_placeholder() && monitor_height.is_some() {
-                    gtk::PolicyType::Never
-                } else {
-                    gtk::PolicyType::Automatic
-                },
-            );
-        }
-        let measure = || {
-            self.window.set_default_size(420, 1);
-            // At high text scaling the toolbar can need more than the nominal
-            // width. Measuring height below the GTK minimum clips or warns.
-            self.measured_card_size()
-        };
-        let (mut width, mut height) = measure();
-        if let Some(scroll) = &scroll {
-            if scroll.vscrollbar_policy() == gtk::PolicyType::Never
-                && monitor_height.is_some_and(|available| height > available)
-            {
-                scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-                (width, height) = measure();
-            }
-        }
+        let (width, height) = fit_card(
+            &self.window,
+            scroll.as_ref(),
+            self.rows.borrow().nearby_placeholder(),
+            self.card_monitor_height(),
+        );
         self.clamp_moved_surface(width, height);
         self.window.set_default_size(width, height);
         if std::env::var_os("RQUICKSHARE_UI_DEBUG").is_some() {

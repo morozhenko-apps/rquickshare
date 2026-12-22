@@ -786,48 +786,81 @@ fn given_actual_builder_and_untrusted_details_when_rendered_then_preview_is_iner
     panel.close(); // Explicit Quit and the application cleanup may both close the panel.
 }
 
-// Exercise the real wrapping label with prepared-file controls visible;
-// no selection authority or transfer is fabricated in this presentation test.
+// Exercise the exact production builder and sizing function without a live
+// controller: prepared controls are presentation-only, no token is forged.
 pub(super) fn verify_nearby_empty_layout(panel: &Rc<Panel>) {
-    let scroll = panel
-        .builder
+    let builder = gtk::Builder::from_string(include_str!("../../ui/panel.ui"));
+    let window = builder.object::<gtk::Window>("panel").unwrap();
+    let scroll = builder
         .object::<gtk::ScrolledWindow>("nearby-scroll")
         .unwrap();
-    let row = panel
-        .box_widget("nearby")
-        .first_child()
-        .and_downcast::<gtk::Box>()
-        .unwrap();
-    let caption = row.first_child().and_downcast::<gtk::Label>().unwrap();
-    let original = caption.label();
-    let source = panel.box_widget("source");
-    let source_visible = source.is_visible();
+    let source = builder.object::<gtk::Box>("source").unwrap();
+    let nearby = builder.object::<gtk::Box>("nearby").unwrap();
+    let row = card();
+    let caption = label("");
+    caption.set_selectable(false);
+    row.append(&caption);
+    nearby.append(&row);
+    builder
+        .object::<gtk::Stack>("pages")
+        .unwrap()
+        .set_visible_child_name("nearby");
+    builder
+        .object::<gtk::Box>("device-drawer")
+        .unwrap()
+        .set_visible(true);
     source.set_visible(true);
-    for text in [
+    builder
+        .object::<gtk::Label>("selection")
+        .unwrap()
+        .set_label("1 file");
+    for id in ["status", "recovery", "receive-indicator"] {
+        builder
+            .object::<gtk::Widget>(id)
+            .unwrap()
+            .set_visible(false);
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(".rqs-layout-test-large { font-size: 24pt; }");
+    let display = gtk::prelude::WidgetExt::display(&window);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    let available = panel.card_monitor_height().unwrap_or(768);
+    for (index, text) in [
         "No nearby devices.",
         "Устройств поблизости нет. Включите видимость на принимающем устройстве.",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index == 1 {
+            window.add_css_class("rqs-layout-test-large");
+        }
         caption.set_label(text);
-        panel.resize_to_content();
-        paint_card(panel, "empty-prepared-layout", true);
+        let (width, height) = fit_card(&window, Some(&scroll), true, Some(available));
+        window.set_default_size(width, height);
+        paint_window(&window, &format!("empty-prepared-layout-{index}"), true);
         let width = caption.width();
         assert!(width > 0);
         let natural = caption.measure(gtk::Orientation::Vertical, width).1;
         assert!(caption.height() >= natural, "wrapped caption must not clip");
         assert!(source.height() > 0, "prepared controls remain visible");
-        if scroll.vscrollbar_policy() == gtk::PolicyType::Never {
+        if height <= available && scroll.vscrollbar_policy() == gtk::PolicyType::Never {
             let adjustment = scroll.vadjustment();
             assert!(
                 adjustment.upper() <= adjustment.page_size() + 1.0,
                 "empty caption must not require scrolling when it fits"
             );
         }
-        let minimum_width = panel.window.measure(gtk::Orientation::Horizontal, -1).0;
-        assert!(panel.window.default_width() >= minimum_width);
+        assert!(window.default_width() >= window.measure(gtk::Orientation::Horizontal, -1).0);
     }
-    caption.set_label(&original);
-    source.set_visible(source_visible);
-    panel.resize_to_content();
+    let _ = fit_card(&window, Some(&scroll), true, Some(120));
+    assert_eq!(scroll.vscrollbar_policy(), gtk::PolicyType::Automatic);
+    gtk::style_context_remove_provider_for_display(&display, &provider);
+    window.destroy();
 }
 
 // Optional actual-widget frames; no connected writer, timer-based state or daemon transfer fixture.
@@ -836,6 +869,10 @@ pub(super) fn capture_card(panel: &Rc<Panel>, name: &str) {
 }
 
 fn paint_card(panel: &Rc<Panel>, name: &str, force: bool) {
+    paint_window(&panel.window, name, force);
+}
+
+fn paint_window(window: &gtk::Window, name: &str, force: bool) {
     use gtk::gdk::prelude::PaintableExt;
     let output = std::env::var_os("RQS_CARD_PREVIEW_OUTPUT");
     if output.is_none() && !force {
@@ -847,14 +884,14 @@ fn paint_card(panel: &Rc<Panel>, name: &str, force: bool) {
         std::fs::create_dir_all(&output).unwrap();
         output.join(format!("{name}.png"))
     });
-    panel.window.present();
-    panel.window.queue_draw();
+    window.present();
+    window.queue_draw();
     let finished = Rc::new(Cell::new(false));
     let captured = finished.clone();
     let loop_ = glib::MainLoop::new(None, false);
     let completed = loop_.clone();
-    let clock = panel.window.frame_clock().unwrap();
-    let window = panel.window.clone();
+    let clock = window.frame_clock().unwrap();
+    let window = window.clone();
     // Snapshot only after GTK has painted the new layout, not the previous frame cached at tick time.
     let paint = clock.connect_after_paint(move |_| {
         if window.width() <= 0 || window.height() != window.default_height() {
