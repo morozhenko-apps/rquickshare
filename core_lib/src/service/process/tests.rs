@@ -101,6 +101,16 @@ fn given_native_settings_check_when_missing_corrupt_or_directory_identity_change
 #[tokio::test]
 async fn given_corrupt_native_config_when_repaired_and_explicitly_restarted_then_fresh_owner_serves_truthful_recovery_without_radio_start(
 ) {
+    recovery_restart_scenario(false).await;
+}
+
+#[tokio::test]
+async fn given_replaced_executable_when_idle_restart_is_admitted_then_join_old_owner_before_replacement(
+) {
+    recovery_restart_scenario(true).await;
+}
+
+async fn recovery_restart_scenario(replaced: bool) {
     use futures::StreamExt;
 
     use crate::service::bus::{tests::PrivateBus, SERVICE};
@@ -145,11 +155,12 @@ async fn given_corrupt_native_config_when_repaired_and_explicitly_restarted_then
         let stop = CancellationToken::new();
         let end = stop.clone();
         let address = BusAddress::parse(&private.address_for_test()).unwrap();
-        let task = tokio::spawn(serve_native_settings(
+        let task = tokio::spawn(serve_native_settings_with_replacement(
             directory.clone(),
             legacy.clone(),
             address,
             end,
+            move || replaced,
         ));
         let first = owners.next().await.unwrap().unwrap();
         let (_, _, old): (String, String, String) = first.body().deserialize().unwrap();
@@ -192,6 +203,27 @@ async fn given_corrupt_native_config_when_repaired_and_explicitly_restarted_then
         assert!(saved.restart_required);
         assert_eq!(saved.applied_live_revision, 0);
         client.restart_service().await.unwrap();
+        if replaced {
+            assert_eq!(task.await.unwrap().unwrap(), ServiceExit::ReplaceExecutable);
+            let reply = observer
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus"),
+                    "NameHasOwner",
+                    &SERVICE,
+                )
+                .await
+                .unwrap();
+            assert!(!reply.body().deserialize::<bool>().unwrap());
+            assert_eq!(
+                Store::new(directory, legacy).load().unwrap().base.revision,
+                1
+            );
+            client.close().await.unwrap();
+            observer.close().await.unwrap();
+            return;
+        }
         let new = loop {
             let message = owners.next().await.unwrap().unwrap();
             let (_, _, new): (String, String, String) = message.body().deserialize().unwrap();

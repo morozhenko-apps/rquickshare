@@ -185,18 +185,36 @@ fn run_worker(mut options: Options) -> Result<(), RunError> {
         .map_err(|_| "Cannot create native runtime")?;
     let shutdown = runtime.block_on(async { lifecycle::Shutdown::new() })?;
     let process_stop = shutdown.stop.clone();
-    let result = (|| loop {
+    let result: Result<bool, &'static str> = (|| loop {
         if process_stop.is_cancelled() {
-            return Ok(());
+            return Ok(false);
         }
         let (reconnect, mode) = run_gui(&runtime, options.clone(), process_stop.clone())?;
         if !reconnect || process_stop.is_cancelled() {
-            return Ok(());
+            return Ok(false);
+        }
+        if !options.preview
+            && rqs_lib::service::process::packaged_executable_replaced(std::path::Path::new(
+                "/usr/bin/rquickshare",
+            ))
+        {
+            return Ok(true);
         }
         options.mode = mode;
     })();
+    let cancelled = process_stop.is_cancelled();
     runtime.block_on(shutdown.close());
-    result
+    drop(runtime);
+    drop(_ownership);
+    if result? && !cancelled {
+        use std::os::unix::process::CommandExt;
+        let error = std::process::Command::new("/usr/bin/rquickshare")
+            .arg("--service")
+            .exec();
+        eprintln!("Cannot start the updated native desktop: {}", error.kind());
+        return Err("Cannot start the updated native desktop".into());
+    }
+    Ok(())
 }
 async fn close_controller(controller: Option<PanelController>) {
     if let Some(controller) = controller {

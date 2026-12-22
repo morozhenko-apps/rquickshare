@@ -1,8 +1,16 @@
 #[cfg(target_os = "linux")]
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
-    match run().await {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+fn main() -> std::process::ExitCode {
+    use rqs_lib::service::process::ServiceExit;
+    use std::os::unix::process::CommandExt;
+    match run() {
+        Ok(ServiceExit::Stopped) => std::process::ExitCode::SUCCESS,
+        Ok(ServiceExit::ReplaceExecutable) => {
+            let error = std::process::Command::new("/usr/libexec/rquickshare-daemon")
+                .args(std::env::args_os().skip(1))
+                .exec();
+            eprintln!("Cannot start the updated native daemon: {}", error.kind());
+            std::process::ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("{error}");
             std::process::ExitCode::FAILURE
@@ -11,14 +19,16 @@ async fn main() -> std::process::ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-async fn run() -> Result<(), rqs_lib::service::process::ProcessError> {
+#[tokio::main]
+async fn run(
+) -> Result<rqs_lib::service::process::ServiceExit, rqs_lib::service::process::ProcessError> {
     use rqs_lib::service::process::*;
     use tokio_util::sync::CancellationToken;
 
     let args = Arguments::parse(std::env::args_os().skip(1))?;
     if args.help {
         println!("rquickshare-daemon [--check] [--settings PATH]\n--check validates existing settings without starting transports or changing files.");
-        return Ok(());
+        return Ok(ServiceExit::Stopped);
     }
     // Register both signals before any potentially waiting startup operation.
     let mut signals = ShutdownSignals::new()?;
@@ -41,7 +51,7 @@ async fn run() -> Result<(), rqs_lib::service::process::ProcessError> {
             ))?;
         }
         println!("Settings checked; no service started.");
-        return Ok(());
+        return Ok(ServiceExit::Stopped);
     }
     rqs_lib::receiver_trace::event(rqs_lib::receiver_trace::Event::Start);
     let directory = runtime_directory()?;
@@ -50,7 +60,9 @@ async fn run() -> Result<(), rqs_lib::service::process::ProcessError> {
     let stop = CancellationToken::new();
     let server = async {
         match legacy_override {
-            Some(settings) => serve(settings, address, stop.clone()).await,
+            Some(settings) => serve(settings, address, stop.clone())
+                .await
+                .map(|()| ServiceExit::Stopped),
             None => {
                 let (directory, legacy) = native_settings_paths()?;
                 serve_native_settings(directory, legacy, address, stop.clone()).await
@@ -59,12 +71,13 @@ async fn run() -> Result<(), rqs_lib::service::process::ProcessError> {
     };
     tokio::pin!(server);
     tokio::select! {
-        result = &mut server => result,
+        biased;
         signal = signals.wait() => {
             stop.cancel();
             let stopped = server.await;
-            signal.and(stopped)
+            signal.and(stopped).map(|_| ServiceExit::Stopped)
         }
+        result = &mut server => result,
     }
 }
 
