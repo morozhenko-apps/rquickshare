@@ -1,7 +1,8 @@
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
-    use rqs_lib::service::process::ServiceExit;
     use std::os::unix::process::CommandExt;
+
+    use rqs_lib::service::process::ServiceExit;
     match run() {
         Ok(ServiceExit::Stopped) => std::process::ExitCode::SUCCESS,
         Ok(ServiceExit::ReplaceExecutable) => {
