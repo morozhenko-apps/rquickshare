@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import native_release_transport as transport
@@ -99,6 +100,41 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(self.creates, 1)
         self.assertIn("GPLv3", self.row["body"])
         self.assertIn(self.note, self.row["body"])
+
+    def test_delayed_readback_does_not_repeat_create(self):
+        reads = iter([(0, b"[]"), (0, b"[]"), (1, b""), (0, json.dumps([self.row]).encode())])
+        def delayed(*args):
+            if args[0] == "api":
+                return next(reads)
+            return self.call(*args)
+        with patch.object(metadata.time, "sleep") as sleep:
+            metadata.deliver(delayed, "owner/repo", "1.2.3", "1", self.note)
+        self.assertEqual(self.creates, 1)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_readback_exhaustion_is_bounded(self):
+        def missing(*args):
+            if args[0] == "api":
+                return 0, b"[]"
+            return self.call(*args)
+        with patch.object(metadata.time, "sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "creation returned failure"):
+                metadata.deliver(missing, "owner/repo", "1.2.3", "1", self.note)
+        self.assertEqual(self.creates, 1)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_post_create_conflict_fails_immediately(self):
+        def conflicting(*args):
+            if args[0] == "api":
+                return 0, json.dumps(self.rows).encode()
+            result = self.call(*args)
+            self.rows = [self.row | {"body": "conflict"}]
+            return result
+        with patch.object(metadata.time, "sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "Conflicting existing release"):
+                metadata.deliver(conflicting, "owner/repo", "1.2.3", "1", self.note)
+        sleep.assert_not_called()
+        self.assertEqual(self.creates, 1)
 
     def test_existing_version_specific_limitations_are_retained(self):
         self.assertIn("Neither issue is claimed fixed.", metadata.body("1.0.1", "1", self.note))
