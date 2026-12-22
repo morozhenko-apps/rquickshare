@@ -39,7 +39,7 @@ fn icon_pixmap(bytes: &'static [u8]) -> zbus::Result<(i32, i32, Vec<u8>)> {
                 "Tray icon asset has incomplete pixel data".into(),
             ));
         };
-        for rgba in source_row.chunks_exact(4) {
+        for rgba in source_row.as_chunks::<4>().0 {
             // StatusNotifierItem transfers ARGB32 bytes in network byte order.
             argb.extend_from_slice(&[rgba[3], rgba[0], rgba[1], rgba[2]]);
         }
