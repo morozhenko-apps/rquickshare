@@ -51,7 +51,16 @@ impl PrivateBus {
             }
             command.arg("--config-file").arg(config);
         } else {
-            command.arg("--session");
+            // A regular session config includes host service directories.
+            // A fixture without activation must not discover or execute the
+            // installed package (or other host services).
+            let config = directory.path().join("bus.conf");
+            std::fs::write(
+                &config,
+                include_str!("../../../../docs/prototypes/preview-bus.conf"),
+            )
+            .unwrap();
+            command.arg("--config-file").arg(config);
         }
         let child = command
             .args(["--nofork", "--print-address=1", "--address", &address])
