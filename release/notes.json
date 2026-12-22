@@ -1,0 +1,4 @@
+{
+  "version": "1.0.2",
+  "notes": "- Renamed the Linux desktop application to rQuickShare Native.\n- Updated application icons, tray branding, settings and Dolphin integration.\n- Improved signed APT repository publication and recovery reliability.\n- Strengthened automated release verification and artifact integrity checks.\n- Known limitations #8 and #16 remain unresolved."
+}
