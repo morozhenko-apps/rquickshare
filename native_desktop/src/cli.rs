@@ -419,7 +419,7 @@ mod tests {
         let broker = crate::test_bus::Broker::new();
         assert_eq!(
             ensure_gui(&broker.address).await,
-            Err("Native panel could not start. Check installation and desktop session support.")
+            Err("Native panel activation is unsupported. Check the installed D-Bus service.")
         );
         let server = desktop::DesktopServer::connect_optional(
             broker.address.connect().await.unwrap(),
