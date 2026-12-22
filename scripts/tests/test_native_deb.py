@@ -14,8 +14,8 @@ spec.loader.exec_module(package)
 DEPENDENCIES = "systemd, libpam-systemd, dbus-user-session, bluez, xdg-desktop-portal, libgtk-4-1 (>= 4.12), libgtk4-layer-shell0 (>= 1.3), bubblewrap, glycin-loaders (>= 2.1)"
 
 
-def fields():
-    return {"Package": "rquickshare-native", "Version": "1.0.0-1", "Architecture": "amd64", "Depends": DEPENDENCIES, "Conflicts": "rquickshare", "Replaces": "rquickshare"}
+def fields(version="1.0.0-1"):
+    return {"Package": "rquickshare-native", "Version": version, "Architecture": "amd64", "Depends": DEPENDENCIES, "Conflicts": "rquickshare", "Replaces": "rquickshare"}
 
 
 class NativeDebTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class NativeDebTests(unittest.TestCase):
         for left, right in [(1, 2), (2, 10), (10, 2147483647)]:
             subprocess.run(["dpkg", "--compare-versions", package.native_version("1.0.0", left), "lt", package.native_version("1.0.0", right)], check=True)
 
-    def test_given_revision1_1_0_1_candidate_when_versioned_then_ordering_preserves_installed_upgrade(self):
+    def test_given_revision1_1_0_2_candidate_when_versioned_then_ordering_preserves_installed_upgrade(self):
         # The new product SemVer must upgrade previously published packages.
         import tomllib
         root = Path(__file__).parents[2]
@@ -52,22 +52,22 @@ class NativeDebTests(unittest.TestCase):
         locked = tomllib.loads((root / "native_desktop/Cargo.lock").read_text())
         revision = tomllib.loads((root / "native_desktop/packaging/release.toml").read_text())["revision"]
         version = cargo["package"]["version"]
-        self.assertEqual(version, "1.0.1")
+        self.assertEqual(version, "1.0.2")
         self.assertEqual(revision, 1)
         self.assertEqual(
             [entry["version"] for entry in locked["package"] if entry["name"] == "rquickshare-desktop"],
             [version],
         )
         release = package.native_version(version, revision)
-        self.assertEqual(release, "1.0.1-1")
+        self.assertEqual(release, "1.0.2-1")
         package.validate_metadata(fields() | {"Version": release})
         # Real dpkg ordering: the installed public build and its former debug
         # variant sort lower than this candidate, not equal to it.
-        for older in ["0.9.0-1", "0.9.0-2", "0.9.0-3", "0.9.0-4", "0.9.0-4.debug", "0.9.1-1", "1.0.0-1", "1.0.0-2"]:
+        for older in ["0.9.0-1", "0.9.0-2", "0.9.0-3", "0.9.0-4", "0.9.0-4.debug", "0.9.1-1", "1.0.0-1", "1.0.0-2", "1.0.1-1", "1.0.1-1.debug", "1.0.1-2", "1.0.1-2.debug"]:
             subprocess.run(["dpkg", "--compare-versions", older, "lt", release], check=True)
         # Candidate never shadows the debug identity of the same release
         # or a later revision / product SemVer.
-        for newer in ["1.0.1-1.debug", "1.0.1-2", "1.0.1-2.debug", "1.0.2-1", "1.1.0-1"]:
+        for newer in ["1.0.2-1.debug", "1.0.2-2", "1.0.3-1", "1.1.0-1"]:
             subprocess.run(["dpkg", "--compare-versions", release, "lt", newer], check=True)
 
     def test_given_selected_assets_when_validated_then_process_ownership_supports_only_opt_in_login_without_direct_fallback(self):
@@ -104,7 +104,7 @@ class NativeDebTests(unittest.TestCase):
         )
         self.assertEqual(
             service["Desktop Action Send"]["Name[pt_PT]"],
-            "Enviar com rQuickShare…",
+            "Enviar com rQuickShare Native…",
         )
         self.assertEqual(
             app["Desktop Entry"]["Comment[zh_TW]"],
@@ -125,7 +125,7 @@ class NativeDebTests(unittest.TestCase):
             self.assertTrue(section[key])  # English fallback.
         for locale in package.DESKTOP_LOCALES:
             self.assertIn(
-                "rQuickShare", service["Desktop Entry"][f"Name[{locale}]"]
+                "rQuickShare Native", service["Desktop Entry"][f"Name[{locale}]"]
             )
             self.assertEqual(
                 service["Desktop Action Send"][f"Name[{locale}]"],
@@ -252,7 +252,7 @@ class NativeDebTests(unittest.TestCase):
                 with self.subTest(architecture=architecture, size=size), self.assertRaises(ValueError):
                     package.validate_elf(header[:size], architecture)
 
-    def create(self, directory, mutation=None):
+    def create(self, directory, mutation=None, version="1.0.0-1"):
         root = directory / "root"
         root.mkdir()
         for destination, (source, mode) in package.FILES.items():
@@ -262,7 +262,7 @@ class NativeDebTests(unittest.TestCase):
             target.chmod(mode)
         control = root / "DEBIAN"
         control.mkdir()
-        (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields() | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
+        (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields(version) | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
         (control / "control").chmod(0o644)
         for staged_directory in [root, *[path for path in root.rglob("*") if path.is_dir()]]:
             staged_directory.chmod(0o755)
@@ -295,6 +295,45 @@ class NativeDebTests(unittest.TestCase):
                             package.verify(artifact, smoke=False)
                     else:
                         package.verify(artifact, smoke=False)
+
+    def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
+        historical_versions = ("1.0.0-1", "1.0.1-1")
+        required_historical_assets = {
+            "usr/share/icons/hicolor/32x32/apps/rquickshare.png",
+            "usr/share/icons/hicolor/128x128/apps/rquickshare.png",
+            "usr/share/icons/hicolor/256x256/apps/rquickshare.png",
+            "usr/lib/systemd/user/rquickshare-daemon.service",
+            "usr/lib/systemd/user/rquickshare-desktop.service",
+            "usr/share/kio/servicemenus/io.github.morozhenko_apps.RQuickShare.Send.desktop",
+        }
+
+        for version in historical_versions:
+            with self.subTest(version=version):
+                mapped_assets = {
+                    path for (asset_version, path) in package.HISTORICAL_ASSET_SHA256
+                    if asset_version == version
+                }
+                self.assertTrue(required_historical_assets <= mapped_assets)
+                for path in required_historical_assets:
+                    self.assertRegex(
+                        package.HISTORICAL_ASSET_SHA256[(version, path)],
+                        r"^[0-9a-f]{64}$",
+                    )
+
+                def restore_published_labels(root):
+                    for name in package.FILES:
+                        if name.startswith(("usr/lib/systemd/user/", "usr/share/kio/servicemenus/")):
+                            asset = root / name
+                            asset.write_bytes(asset.read_bytes().replace(b"rQuickShare Native", b"rQuickShare"))
+
+                with tempfile.TemporaryDirectory() as temporary:
+                    artifact = self.create(Path(temporary), restore_published_labels, version)
+                    with self.assertRaises(package.PackageAssetMismatch):
+                        package.verify(artifact, smoke=False)
+                    self.assertEqual(
+                        package.verify(artifact, smoke=False, historical=True)["Version"],
+                        version,
+                    )
 
     def test_given_valid_archive_when_validated_as_library_then_stdout_stays_empty(self):
         # Library validation is not the human-facing CLI and must not corrupt caller tokens.

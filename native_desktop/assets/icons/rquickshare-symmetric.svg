@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>rQuickShare Native</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0.25" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#24B58B"/>
+      <stop offset="1" stop-color="#087354"/>
+    </linearGradient>
+    <linearGradient id="symbol" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E3F8EF"/>
+    </linearGradient>
+    <linearGradient id="tail-fade" gradientUnits="userSpaceOnUse" x1="330" y1="150" x2="389" y2="241">
+      <stop offset="0" stop-color="white"/>
+      <stop offset="0.35" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0.18"/>
+    </linearGradient>
+    <mask id="upper-tail" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="url(#tail-fade)"/>
+    </mask>
+    <mask id="lower-tail" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="url(#tail-fade)" transform="rotate(180 256 256)"/>
+    </mask>
+  </defs>
+  <rect x="48" y="48" width="416" height="416" rx="96" fill="url(#background)"/>
+  <rect x="49.5" y="49.5" width="413" height="413" rx="94.5" fill="none" stroke="#FFFFFF" stroke-opacity=".15" stroke-width="3"/>
+  <g fill="none" stroke="url(#symbol)" stroke-width="27" stroke-linecap="round" stroke-linejoin="round">
+    <path mask="url(#upper-tail)" d="M389.157801 241 A134 134 0 0 0 126.651633 221 H246 M213 188 L246 221 L213 254"/>
+    <path mask="url(#lower-tail)" d="M122.842199 271 A134 134 0 0 0 385.348367 291 H266 M299 258 L266 291 L299 324"/>
+  </g>
+</svg>

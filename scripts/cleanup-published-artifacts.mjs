@@ -89,41 +89,45 @@ async function listRunArtifacts(run, token, request) {
   throw Error("Too many artifacts for safe cleanup");
 }
 
-export async function deletePublishedArtifacts(receipt, token, request = fetch) {
-  validateR2Receipt(receipt); // no DELETE without verified readback proof
+export async function deletePublishedArtifacts(receipt, expected, token, request = fetch) {
+  validateR2Receipt(receipt);
   if (!token) throw Error("Missing Actions-write cleanup token");
   const runId = receipt.artifacts[0].run_id;
-  // Inspect the package archive before the first destructive request.
-  // A foreign archive, duplicate or bad listing must never
-  // allow deletion of an otherwise valid first archive.
+  const names = ["native-package", "native-release-manifest", "native-signed-apt"];
+  if (!expected || expected.metadata !== "accepted" || expected.run !== runId ||
+      expected.commit !== receipt.commit || expected.version !== receipt.version ||
+      expected.revision !== receipt.revision ||
+      !expected.ids || Object.keys(expected.ids).length !== names.length ||
+      names.some(name => !Number.isSafeInteger(expected.ids[name]) || expected.ids[name] < 1) ||
+      new Set(Object.values(expected.ids)).size !== names.length) {
+    throw Error("Missing exact cleanup authority");
+  }
+
   const artifacts = await listRunArtifacts(runId, token, request);
   const approved = [];
-  for (const target of receipt.artifacts) {
-    const matches = artifacts.filter(a => a.name === target.name);
+  for (const name of names) {
+    const id = expected.ids[name];
+    const matches = artifacts.filter(a => a.name === name || a.id === id);
     if (matches.length > 1) throw Error("Ambiguous release artifact; refusing deletion");
-    if (!matches.length) continue; // idempotent after a successful prior cleanup
+    if (!matches.length) continue;
     const artifact = matches[0];
-    if (!Number.isSafeInteger(artifact.id) || artifact.id < 1 ||
-        artifact.workflow_run?.id !== runId ||
-        artifact.workflow_run?.head_sha !== receipt.commit) {
+    if (artifact.id !== id || artifact.name !== name ||
+        artifact.workflow_run?.id !== runId || artifact.workflow_run?.head_sha !== receipt.commit) {
       throw Error("Artifact belongs to a different build; refusing deletion");
     }
-    approved.push({target, artifact});
-  }
-  if (new Set(approved.map(item => item.artifact.id)).size !== approved.length) {
-    throw Error("Ambiguous release artifact; refusing deletion");
+    approved.push({name, id});
   }
 
   let removed = 0;
-  for (const {target, artifact} of approved) {
+  for (const {name, id} of approved) {
     const response = await request(
-      "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + artifact.id,
+      "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id,
       {method:"DELETE",headers:{Authorization:"Bearer " + token,Accept:"application/vnd.github+json"}}
     );
     if (response.status !== 204) throw Error("GitHub Actions artifact cleanup failed");
     removed++;
     const remaining = await listRunArtifacts(runId, token, request);
-    if (remaining.some(a => a.id === artifact.id || a.name === target.name)) {
+    if (remaining.some(a => a.id === id || a.name === name)) {
       throw Error("Deleted artifact remains in GitHub Actions listing");
     }
   }
@@ -135,8 +139,14 @@ async function main() {
     throw Error("Usage: node scripts/cleanup-published-artifacts.mjs --verified-receipt PATH");
   }
   const receipt = JSON.parse(readFileSync(process.argv[3], "utf8"));
-  const removed = await deletePublishedArtifacts(receipt, process.env.GH_TOKEN);
-  console.log("rQuickShare: removed " + removed + " temporary GitHub archives after R2 readback");
+  const expected = {
+    run: Number(process.env.GITHUB_RUN_ID), commit: process.env.GITHUB_SHA,
+    version: process.env.VERSION, revision: Number(process.env.REVISION),
+    metadata: process.env.METADATA_ACCEPTANCE,
+    ids: {"native-package": Number(process.env.PACKAGE_ID), "native-release-manifest": Number(process.env.MANIFEST_ID), "native-signed-apt": Number(process.env.APT_ID)}
+  };
+  const removed = await deletePublishedArtifacts(receipt, expected, process.env.GH_TOKEN);
+  console.log("rQuickShare: removed " + removed + " temporary GitHub archives after verified delivery and metadata");
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch(err => {console.error(err.message);process.exitCode=1;});

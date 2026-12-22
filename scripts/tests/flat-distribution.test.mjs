@@ -10,6 +10,7 @@ const receipt=()=>({schema:1,product:"rQuickShare",version:"0.9.0",revision:1,co
   latest:proof(BASE+"latest.json"),artifacts:[{name:"native-package",run_id:51,files:[
     proof(BASE+"linux/rquickshare-native_0.9.0-1_amd64.deb"),
     proof(BASE+"linux/rquickshare-native_0.9.0-1_amd64.deb.sha256")]}]});
+const expected=()=>({run:51,commit:COMMIT,version:"0.9.0",revision:1,metadata:"accepted",ids:{"native-package":101,"native-release-manifest":103,"native-signed-apt":104}});
 const read=file=>readFileSync(new URL("../../"+file,import.meta.url),"utf8").replace(/\r\n/g,"\n");
 
 test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_and_cleanup_gates_remain",()=>{
@@ -23,10 +24,18 @@ test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_
   assert.match(workflow,/environment: apt-release/);
   assert.ok(!workflow.includes('uses: ./.github/workflows/mode-b.yml'), 'release must not invoke pre-release Mode B');
   assert.match(workflow,/--receipt "\$RUNNER_TEMP\/publication-receipt.json"/);
-  assert.match(workflow,/needs: \[admission, publish, cleanup\]/);
+  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt, publish, github-release\]/);
+  assert.match(workflow,/needs: \[admission, package, build-gate\]/);
+  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt\]/);
+  assert.match(workflow,/native_signed_transport\.py freeze/);
+  assert.match(workflow,/native_signed_transport\.py deliver/);
+  assert.match(workflow,/native_release_transport\.py create/);
+  assert.match(workflow,/native_release_transport\.py verify/);
+  assert.match(workflow,/native_release_metadata\.py/);
+  assert.equal((workflow.match(/artifact-ids:/g)||[]).length,6);
   assert.match(workflow,/scripts\/cleanup-published-artifacts.mjs/);
   assert.match(workflow,/retention-days: 1/);
-  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,1);
+  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,3);
   assert.doesNotMatch(workflow,/name: unsigned-apt/);
   assert.doesNotMatch(workflow,/infra\/native-download|wrangler|pool\/main|dists\/|gh release upload|apt-enrollment/);
   assert.equal(existsSync(new URL("../../infra/native-download",import.meta.url)),false);
@@ -65,14 +74,16 @@ test("Given_malformed_receipts_When_cleanup_is_requested_Then_no_GitHub_request_
   ];
   for(const [label,change] of changes){
     const bad=receipt();change(bad);let calls=0;
-    await assert.rejects(deletePublishedArtifacts(bad,"fixture",async()=>{calls++;throw Error("network forbidden");}),undefined,label);
+    await assert.rejects(deletePublishedArtifacts(bad,expected(),"fixture",async()=>{calls++;throw Error("network forbidden");}),undefined,label);
     assert.equal(calls,0,label);
   }
 });
 
 test("Given_verified_receipt_When_cleanup_runs_Then_only_exact_source_archive_is_deleted_and_confirmed",async()=>{
   let artifacts=[{id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}},
-    {id:102,name:"other-build",workflow_run:{id:51,head_sha:COMMIT}}];
+    {id:102,name:"other-build",workflow_run:{id:51,head_sha:COMMIT}},
+    {id:103,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}},
+    {id:104,name:"native-signed-apt",workflow_run:{id:51,head_sha:COMMIT}}];
   const deleted=[];
   const request=async(url,options={})=>{
     assert.ok(url.startsWith("https://api.github.com/repos/morozhenko-apps/rquickshare/"));
@@ -82,10 +93,10 @@ test("Given_verified_receipt_When_cleanup_runs_Then_only_exact_source_archive_is
     }
     return {status:200,json:async()=>({artifacts})};
   };
-  assert.equal(await deletePublishedArtifacts(receipt(),"fixture",request),1);
-  assert.deepEqual(deleted,[101]);
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),3);
+  assert.deepEqual(deleted,[101,103,104]);
   assert.equal(artifacts[0].name,"other-build");
-  assert.equal(await deletePublishedArtifacts(receipt(),"fixture",request),0);
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),0);
 });
 
 test("Given_foreign_ambiguous_or_failed_GitHub_state_When_cleanup_runs_Then_it_fails_closed",async()=>{
@@ -99,19 +110,36 @@ test("Given_foreign_ambiguous_or_failed_GitHub_state_When_cleanup_runs_Then_it_f
     ["malformed listing",null,200],
   ]){
     let deletes=0;
-    await assert.rejects(deletePublishedArtifacts(receipt(),"fixture",async(_url,options={})=>{
+    await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(_url,options={})=>{
       if(options.method==="DELETE")deletes++;
       return {status,json:async()=>({artifacts:entries})};
     }),undefined,label);
     assert.equal(deletes,0,label);
   }
   for(const mode of ["delete-fails","still-listed"]){
-    await assert.rejects(deletePublishedArtifacts(receipt(),"fixture",async(_url,options={})=>{
+    await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(_url,options={})=>{
       if(options.method==="DELETE")return {status:mode==="delete-fails"?503:204};
       return {status:200,json:async()=>({artifacts:[original]})};
     }),mode==="delete-fails"?/cleanup failed/:/remains/);
   }
   let calls=0;
-  await assert.rejects(deletePublishedArtifacts(receipt(),"",async()=>{calls++;}),/Missing Actions-write/);
+  await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"",async()=>{calls++;}),/Missing Actions-write/);
   assert.equal(calls,0);
+});
+
+test("Exact cleanup requires both destination acceptance and matching manifest identity",async()=>{
+  const listing=[
+    {id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}},
+    {id:999,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}}
+  ];
+  let calls=0, deletes=0;
+  const request=async(_url,options={})=>{
+    calls++;
+    if(options.method==="DELETE") deletes++;
+    return {status:200,json:async()=>({artifacts:listing})};
+  };
+  await assert.rejects(deletePublishedArtifacts(receipt(),{...expected(),metadata:"pending"},"fixture",request),/authority/);
+  assert.equal(calls,0);
+  await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",request),/different build/);
+  assert.equal(deletes,0);
 });

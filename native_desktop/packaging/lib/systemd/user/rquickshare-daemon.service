@@ -1,5 +1,5 @@
 [Unit]
-Description=rQuickShare transfer service
+Description=rQuickShare Native transfer service
 PartOf=graphical-session.target
 After=dbus.socket
 

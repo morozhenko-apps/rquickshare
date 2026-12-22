@@ -1,8 +1,8 @@
 //! Static settings chrome labels only. No settings writes, state or IPC here.
 
 pub(super) const KEYS: [&str; 25] = [
-    "rQuickShare Settings",
-    "About rQuickShare",
+    "rQuickShare Native Settings",
+    "About rQuickShare Native",
     "Select visibility…",
     "Visible for one minute",
     "Automatic computer name",
@@ -32,8 +32,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
     let index = KEYS.iter().position(|key| *key == source)?;
     let row: &[&str; 25] = match locale {
         "ru" => &[
-            "Настройки rQuickShare",
-            "О программе rQuickShare",
+            "Настройки rQuickShare Native",
+            "О программе rQuickShare Native",
             "Выберите видимость…",
             "Виден одну минуту",
             "Имя компьютера по умолчанию",
@@ -59,8 +59,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Подключитесь, чтобы прочитать папку получения",
         ],
         "es" => &[
-            "Ajustes de rQuickShare",
-            "Acerca de rQuickShare",
+            "Ajustes de rQuickShare Native",
+            "Acerca de rQuickShare Native",
             "Elige visibilidad…",
             "Visible durante un minuto",
             "Nombre automático del equipo",
@@ -86,8 +86,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Conéctate para leer la carpeta de recepción",
         ],
         "pt" => &[
-            "Definições do rQuickShare",
-            "Acerca do rQuickShare",
+            "Definições do rQuickShare Native",
+            "Acerca do rQuickShare Native",
             "Selecione a visibilidade…",
             "Visível durante um minuto",
             "Nome automático do computador",
@@ -113,8 +113,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Ligue-se para consultar a pasta de receção",
         ],
         "de" => &[
-            "rQuickShare-Einstellungen",
-            "Über rQuickShare",
+            "rQuickShare Native-Einstellungen",
+            "Über rQuickShare Native",
             "Sichtbarkeit wählen…",
             "Eine Minute sichtbar",
             "Automatischer Computername",
@@ -140,8 +140,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Zum Lesen des Empfangsordners verbinden",
         ],
         "fr" => &[
-            "Paramètres de rQuickShare",
-            "À propos de rQuickShare",
+            "Paramètres de rQuickShare Native",
+            "À propos de rQuickShare Native",
             "Choisir la visibilité…",
             "Visible pendant une minute",
             "Nom d’ordinateur automatique",
@@ -167,8 +167,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Connectez-vous pour lire le dossier de réception",
         ],
         "it" => &[
-            "Impostazioni rQuickShare",
-            "Informazioni su rQuickShare",
+            "Impostazioni rQuickShare Native",
+            "Informazioni su rQuickShare Native",
             "Seleziona visibilità…",
             "Visibile per un minuto",
             "Nome computer automatico",
@@ -194,8 +194,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Connettiti per leggere la cartella di ricezione",
         ],
         "pl" => &[
-            "Ustawienia rQuickShare",
-            "Informacje o rQuickShare",
+            "Ustawienia rQuickShare Native",
+            "Informacje o rQuickShare Native",
             "Wybierz widoczność…",
             "Widoczny przez minutę",
             "Automatyczna nazwa komputera",
@@ -221,8 +221,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Połącz się, aby odczytać folder odbioru",
         ],
         "hi" => &[
-            "rQuickShare सेटिंग्स",
-            "rQuickShare के बारे में",
+            "rQuickShare Native सेटिंग्स",
+            "rQuickShare Native के बारे में",
             "दृश्यता चुनें…",
             "एक मिनट तक दिखाई दें",
             "कंप्यूटर का स्वतः नाम",
@@ -248,8 +248,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "प्राप्ति फ़ोल्डर पढ़ने के लिए कनेक्ट करें",
         ],
         "zh-Hant" => &[
-            "rQuickShare 設定",
-            "關於 rQuickShare",
+            "rQuickShare Native 設定",
+            "關於 rQuickShare Native",
             "選擇可見性…",
             "顯示一分鐘",
             "自動電腦名稱",
@@ -275,8 +275,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "連線以讀取接收資料夾",
         ],
         "ja" => &[
-            "rQuickShare 設定",
-            "rQuickShare について",
+            "rQuickShare Native 設定",
+            "rQuickShare Native について",
             "公開範囲を選択…",
             "1 分間表示",
             "コンピューター名を自動設定",
@@ -302,8 +302,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "接続して受信フォルダーを読み取る",
         ],
         "nl" => &[
-            "rQuickShare-instellingen",
-            "Over rQuickShare",
+            "rQuickShare Native-instellingen",
+            "Over rQuickShare Native",
             "Zichtbaarheid kiezen…",
             "Eén minuut zichtbaar",
             "Automatische computernaam",
@@ -329,8 +329,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Maak verbinding om de ontvangstmap te lezen",
         ],
         "sv" => &[
-            "rQuickShare-inställningar",
-            "Om rQuickShare",
+            "rQuickShare Native-inställningar",
+            "Om rQuickShare Native",
             "Välj synlighet…",
             "Synlig i en minut",
             "Automatiskt datornamn",
@@ -356,8 +356,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Anslut för att läsa mottagningsmappen",
         ],
         "tr" => &[
-            "rQuickShare ayarları",
-            "rQuickShare hakkında",
+            "rQuickShare Native ayarları",
+            "rQuickShare Native hakkında",
             "Görünürlüğü seçin…",
             "Bir dakika görünür",
             "Otomatik bilgisayar adı",
@@ -383,8 +383,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Alma klasörünü okumak için bağlanın",
         ],
         "ko" => &[
-            "rQuickShare 설정",
-            "rQuickShare 정보",
+            "rQuickShare Native 설정",
+            "rQuickShare Native 정보",
             "공개 상태 선택…",
             "1분 동안 표시",
             "자동 컴퓨터 이름",
@@ -410,8 +410,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "수신 폴더를 읽으려면 연결하세요",
         ],
         "bn" => &[
-            "rQuickShare সেটিংস",
-            "rQuickShare সম্পর্কে",
+            "rQuickShare Native সেটিংস",
+            "rQuickShare Native সম্পর্কে",
             "দৃশ্যমানতা নির্বাচন করুন…",
             "এক মিনিট দৃশ্যমান",
             "স্বয়ংক্রিয় কম্পিউটার নাম",
@@ -437,8 +437,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "গ্রহণের ফোল্ডার পড়তে সংযুক্ত করুন",
         ],
         "th" => &[
-            "การตั้งค่า rQuickShare",
-            "เกี่ยวกับ rQuickShare",
+            "การตั้งค่า rQuickShare Native",
+            "เกี่ยวกับ rQuickShare Native",
             "เลือกการมองเห็น…",
             "มองเห็นได้หนึ่งนาที",
             "ชื่อคอมพิวเตอร์อัตโนมัติ",
@@ -464,8 +464,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "เชื่อมต่อเพื่ออ่านโฟลเดอร์รับ",
         ],
         "id" => &[
-            "Pengaturan rQuickShare",
-            "Tentang rQuickShare",
+            "Pengaturan rQuickShare Native",
+            "Tentang rQuickShare Native",
             "Pilih visibilitas…",
             "Terlihat selama satu menit",
             "Nama komputer otomatis",
@@ -491,8 +491,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Hubungkan untuk membaca folder penerimaan",
         ],
         "fil" => &[
-            "Mga setting ng rQuickShare",
-            "Tungkol sa rQuickShare",
+            "Mga setting ng rQuickShare Native",
+            "Tungkol sa rQuickShare Native",
             "Piliin ang visibility…",
             "Makikita nang isang minuto",
             "Awtomatikong pangalan ng computer",
@@ -518,8 +518,8 @@ pub(super) fn translated(locale: &str, source: &str) -> Option<&'static str> {
             "Kumonekta para mabasa ang folder ng pagtanggap",
         ],
         "ar" => &[
-            "إعدادات rQuickShare",
-            "حول rQuickShare",
+            "إعدادات rQuickShare Native",
+            "حول rQuickShare Native",
             "اختر إمكانية الظهور…",
             "مرئي لدقيقة واحدة",
             "اسم الكمبيوتر تلقائي",

@@ -152,7 +152,27 @@ def ensure_mutable(store, item):
         inspect_after_write(store, item)
 
 
-def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, public_verify=public_readback):
+UNFROZEN = object()
+
+
+def identity_matches(remote, expected):
+    return (remote is None if expected is None else
+            remote is not None and remote.sha256 == expected["sha256"] and remote.size == expected["size"])
+
+
+def put_observed(store, item, observed):
+    if matches(observed, item):
+        return
+    try:
+        store.put(item, none_match=observed is None, match_etag=None if observed is None else observed.etag)
+    except Uncertain:
+        inspect_after_write(store, item)
+    else:
+        inspect_after_write(store, item)
+
+
+def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, public_verify=public_readback,
+            *, frozen=False):
     # Validate all signatures, package bytes and previous authority before storage IO.
     objects, active = publication(snapshot, keyring, fingerprint, previous, now)
     current = store.inspect(ACTIVE, 32768, retain=True)
@@ -165,10 +185,32 @@ def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, publ
             expected = object_for(ACTIVE, previous / ACTIVE, mutable=True)
             if not matches(current, expected):
                 raise Conflict("Published channel changed from the authenticated baseline")
+    # A frozen release permits only the original prior or exact candidate index bytes.
+    # Inspect before the first write; on committed retry no mutation is allowed.
+    observed_indexes = {}
+    if frozen:
+        for item in objects:
+            if item.cache == IMMUTABLE:
+                if already_current and not matches(store.inspect(item.key, item.size), item):
+                    raise Conflict("Committed immutable object differs")
+                continue
+            observed = store.inspect(item.key, apt.MAX_INDEX)
+            baseline = None if previous is None else object_for(item.key, previous / item.key, mutable=True)
+            if not matches(observed, item) and (already_current or
+                    not (observed is None if baseline is None else matches(observed, baseline))):
+                raise Conflict("Mutable index conflicts with frozen baseline")
+            observed_indexes[item.key] = observed
     # Immutable binaries/public key first; mutable indexes next; InRelease last.
     for item in sorted(objects, key=lambda item: item.cache != IMMUTABLE):
         if item.cache == IMMUTABLE:
-            ensure_immutable(store, item)
+            if not (frozen and already_current):
+                ensure_immutable(store, item)
+        elif frozen:
+            if not already_current:
+                check = store.inspect(ACTIVE, 32768, retain=True)
+                if (check is None) != (current is None) or (check is not None and check != current):
+                    raise Conflict("Active authority changed during index delivery")
+                put_observed(store, item, observed_indexes[item.key])
         else:
             ensure_mutable(store, item)
         public_verify(item)
@@ -201,7 +243,7 @@ def latest_manifest(snapshot, keyring, fingerprint, commit, now=None):
 
 
 def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, receipt,
-                    previous=None, now=None, public_verify=public_readback):
+                    previous=None, now=None, public_verify=public_readback, *, frozen_latest=UNFROZEN):
     apt.require(type(run_id) is int and run_id > 0, "Expected positive release run")
     apt.require(not receipt.exists(), "Publication receipt already exists")
     manifest = latest_manifest(snapshot, keyring, fingerprint, commit, now)
@@ -209,14 +251,30 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
     def verify_public(item):
         proofs[item.key] = public_verify(item)
         return proofs[item.key]
-    publish(snapshot, keyring, fingerprint, store, previous, now, verify_public)
-    files = [proofs[key] for key in sorted(proofs) if key.endswith((".deb", ".deb.sha256"))]
     with tempfile.TemporaryDirectory(prefix="rqs-latest-") as temporary:
         path = Path(temporary) / "latest.json"
         path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         item = object_for("latest.json", path, mutable=True)
-        ensure_mutable(store, item)
+        frozen = frozen_latest is not UNFROZEN
+        observed = None
+        if frozen:
+            observed = store.inspect(item.key, 32768)
+            active = store.inspect(ACTIVE, 32768, retain=True)
+            candidate = object_for(ACTIVE, snapshot / ACTIVE, mutable=True)
+            if not identity_matches(observed, frozen_latest) and not (matches(observed, item) and matches(active, candidate)):
+                raise Conflict("Latest manifest conflicts with frozen baseline")
+        publish(snapshot, keyring, fingerprint, store, previous, now, verify_public, frozen=frozen)
+        files = [proofs[key] for key in sorted(proofs) if key.endswith((".deb", ".deb.sha256"))]
+        if frozen:
+            if not matches(store.inspect(ACTIVE, 32768, retain=True), candidate):
+                raise Conflict("Active authority changed before latest delivery")
+            put_observed(store, item, observed)
+        else:
+            ensure_mutable(store, item)
         latest = public_verify(item)
+        if frozen and (not matches(store.inspect(ACTIVE, 32768, retain=True), candidate) or
+                       not matches(store.inspect(item.key, 32768), item)):
+            raise Conflict("Published authority changed before acknowledgement")
     result = {"schema": 1, "product": "rQuickShare", "base_url": BASE,
               "version": manifest["version"], "revision": manifest["revision"], "commit": commit,
               "latest": latest, "artifacts": [{"name": "native-package", "run_id": run_id, "files": files}]}

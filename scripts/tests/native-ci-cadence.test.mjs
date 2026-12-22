@@ -71,9 +71,10 @@ test("Given broken stdin and oversized decoder stdout Then output bounds win det
 
 test("Given successful source review When packaging Then no source suite is repeated before signing", () => {
   const workflow = read(".github/workflows/native-tag-publish.yml");
-  const packageStep = workflow.split("\n  package:\n")[1]?.split("\n  publish:\n")[0];
-  const publishStep = workflow.split("\n  publish:\n")[1]?.split("\n  cleanup:\n")[0];
-  assert.ok(packageStep && publishStep, "Package and publish jobs must exist");
+  const packageStep = workflow.split("\n  package:\n")[1]?.split("\n  build-gate:\n")[0];
+  const signStep = workflow.split("\n  sign-apt:\n")[1]?.split("\n  publish:\n")[0];
+  const publishStep = workflow.split("\n  publish:\n")[1]?.split("\n  github-release:\n")[0];
+  assert.ok(packageStep && signStep && publishStep, "Package, sign and publish jobs must exist");
   assert.match(packageStep, /needs: admission/);
   assert.doesNotMatch(workflow, /node --test scripts\/tests\/\*\.test\.mjs/);
   assert.doesNotMatch(workflow, /mode-b/);
@@ -81,14 +82,17 @@ test("Given successful source review When packaging Then no source suite is repe
   assert.match(packageStep, /desktop-file-validate/);
   assert.match(packageStep, /python3 scripts\/native_deb\.py build/);
   assert.match(packageStep, /actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/);
-  assert.match(packageStep, /native-packages\/\*\.deb\.sha256/);
+  assert.match(packageStep, /native-packages\/rquickshare-native_.*_amd64\.deb\.sha256/);
+  assert.doesNotMatch(packageStep, /native-packages\/\*/);
   assert.doesNotMatch(packageStep, /cargo (?:\+stable )?(?:test|clippy)\b/);
   assert.doesNotMatch(packageStep, /unittest discover|pip install|native_apt\.py prepare/);
   assert.doesNotMatch(packageStep, /xvfb-run|dbus-run-session|bwrap --die-with-parent/);
-  assert.match(publishStep, /native_apt\.py prepare/);
+  assert.match(signStep, /native_apt\.py prepare/);
   assert.match(publishStep, /environment: apt-release/);
-  assert.match(publishStep, /native_apt\.py verify/);
-  assert.match(publishStep, /scripts\/native_r2\.py publish/);
+  assert.match(signStep, /native_apt\.py verify/);
+  assert.match(signStep, /native_signed_transport\.py freeze/);
+  assert.doesNotMatch(publishStep, /RQS_APT_SECRET_SUBKEY|RQS_APT_SUBKEY_PASSPHRASE|native_apt\.py sign/);
+  assert.match(publishStep, /scripts\/native_signed_transport\.py deliver/);
   assert.equal((workflow.match(/native_apt\.py prepare/g) || []).length, 1);
 });
 
