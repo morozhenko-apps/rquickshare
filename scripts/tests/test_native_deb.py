@@ -5,6 +5,7 @@ import importlib.util
 import io
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -264,6 +265,9 @@ class NativeDebTests(unittest.TestCase):
         control.mkdir()
         (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields(version) | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
         (control / "control").chmod(0o644)
+        for name, (source, mode) in package.control_scripts(version).items():
+            (control / name).write_bytes(source.read_bytes())
+            (control / name).chmod(mode)
         for staged_directory in [root, *[path for path in root.rglob("*") if path.is_dir()]]:
             staged_directory.chmod(0o755)
         if mutation:
@@ -295,6 +299,42 @@ class NativeDebTests(unittest.TestCase):
                             package.verify(artifact, smoke=False)
                     else:
                         package.verify(artifact, smoke=False)
+
+    def test_only_exact_migration_package_admits_exact_postinstall_script(self):
+        for version in ("1.0.2-1", "1.0.3-1", "1.0.3-1.debug", "1.0.3-2", "1.0.4-1"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                artifact = self.create(Path(temporary), version=version)
+                self.assertEqual(package.verify(artifact, smoke=False)["Version"], version)
+                self.assertEqual(bool(package.control_scripts(version)), version == "1.0.3-1")
+        for mutation in (
+            lambda root: (root / "DEBIAN/postinst").unlink(),
+            lambda root: (root / "DEBIAN/postinst").write_text("#!/bin/sh\nexit 0\n"),
+        ):
+            with tempfile.TemporaryDirectory() as temporary:
+                artifact = self.create(Path(temporary), mutation, "1.0.3-1")
+                with self.assertRaises(ValueError):
+                    package.verify(artifact, smoke=False)
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            artifact = self.create(directory, version="1.0.3-1")
+            self.assertEqual(package.verify(artifact, smoke=False, historical=True)["Version"], "1.0.3-1")
+            # dpkg-deb normalizes maintainer script modes at build time.
+            # Tamper the actual control archive instead, retaining all other bytes.
+            members = package.run("ar", "t", str(artifact)).splitlines()
+            data_name = next(name for name in members if name.startswith("data.tar"))
+            for name in ("debian-binary", data_name):
+                (directory / name).write_bytes(subprocess.check_output(["ar", "p", str(artifact), name]))
+            control = subprocess.check_output(["dpkg-deb", "--ctrl-tarfile", str(artifact)])
+            with tarfile.open(fileobj=io.BytesIO(control), mode="r:") as original, tarfile.open(directory / "control.tar.gz", mode="w:gz") as changed:
+                for entry in original.getmembers():
+                    if entry.name.removeprefix("./") == "postinst":
+                        entry.mode = 0o775
+                    changed.addfile(entry, original.extractfile(entry) if entry.isfile() else None)
+            tampered = directory / "changed.deb"
+            subprocess.run(["ar", "cr", str(tampered), "debian-binary", "control.tar.gz", data_name], cwd=directory, check=True)
+            tampered.with_suffix(".deb.sha256").write_text(package.checksum(tampered))
+            with self.assertRaisesRegex(ValueError, "Unexpected maintainer script/control asset"):
+                package.verify(tampered, smoke=False)
 
     def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
         historical_versions = ("1.0.0-1", "1.0.1-1")

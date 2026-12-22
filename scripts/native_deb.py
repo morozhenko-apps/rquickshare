@@ -66,7 +66,19 @@ HISTORICAL_ASSET_SHA256 = {
         "81a1a735dd6e75bb2d4021c0f3bfb5faab9b0067c7bd0e41efa080f77d47d242",
     ("1.0.0-1", "usr/share/doc/rquickshare-native/README.md"):
         "4eafd5100f7ee1be61cc0b130578b61b9c21a6671e34dc89dc244aea7c5cb48b",
+    ("1.0.1-1", "usr/share/doc/rquickshare-native/README.md"):
+        "71191a04d6f1c3c49bbd4398e78bcb41b470a819dd95eba1c9ebbd8780d6e400",
+    ("1.0.2-1", "usr/share/doc/rquickshare-native/README.md"):
+        "71191a04d6f1c3c49bbd4398e78bcb41b470a819dd95eba1c9ebbd8780d6e400",
 }
+
+
+def control_scripts(version):
+    # The migration is deliberately absent from debug builds and all later
+    # packages. Keep exact bytes available for historical archive verification.
+    if version == "1.0.3-1":
+        return {"postinst": (ASSETS / "postinst-1.0.3", 0o755)}
+    return {}
 
 
 class PackageAssetMismatch(ValueError):
@@ -238,6 +250,7 @@ def verify(package, smoke=True, *, historical=False):
     fields = {name: run("dpkg-deb", "--field", str(package), name) for name in ["Package", "Version", "Architecture", "Depends", "Conflicts", "Replaces"]}
     validate_metadata(fields)
     validate_assets()
+    scripts = control_scripts(fields["Version"])
     allowed_dirs = {"", "."} | {str(parent) for name in FILES for parent in Path(name).parents}
     for control in [False, True]:
         process = subprocess.Popen(["dpkg-deb", "--ctrl-tarfile" if control else "--fsys-tarfile", str(package)], stdout=subprocess.PIPE)
@@ -254,7 +267,11 @@ def verify(package, smoke=True, *, historical=False):
                     require(entry.isfile() and name not in seen, "Unexpected link/special/duplicate entry")
                     seen.add(name)
                     if control:
-                        require(name == "control" and entry.mode == 0o644, "Unexpected maintainer script/control asset")
+                        if name == "control":
+                            require(entry.mode == 0o644, "Unexpected control mode")
+                        else:
+                            require(name in scripts and entry.mode == scripts[name][1], "Unexpected maintainer script/control asset")
+                            require(archive.extractfile(entry).read() == scripts[name][0].read_bytes(), "Maintainer script mismatch")
                     else:
                         require(name in FILES and entry.mode == FILES[name][1], f"Unexpected package file/mode: {name} ({entry.mode:o})")
                         source = FILES[name][0]
@@ -266,7 +283,7 @@ def verify(package, smoke=True, *, historical=False):
                                     raise PackageAssetMismatch("Packaged asset mismatch")
                         else:
                             validate_elf(archive.extractfile(entry).read(64), fields["Architecture"])
-            require(seen == ({"control"} if control else set(FILES)), "Incomplete package inventory")
+            require(seen == ({"control", *scripts} if control else set(FILES)), "Incomplete package inventory")
         finally:
             process.stdout.close()
             process.wait()
@@ -335,6 +352,9 @@ def build(args):
         validate_metadata({"Package": "rquickshare-native", "Version": version, "Architecture": architecture, "Depends": depends, "Conflicts": "rquickshare", "Replaces": "rquickshare"})
         (control / "control").write_text(f"Package: rquickshare-native\nVersion: {version}\nArchitecture: {architecture}\nConflicts: rquickshare\nReplaces: rquickshare\nMaintainer: rQuickShare contributors <noreply@github.com>\nSection: net\nPriority: optional\nDepends: {depends}\nRecommends: xdg-desktop-portal-kde\nDescription: rQuickShare Native nearby file and text sharing\n GTK4 tray client and independently owned transfer daemon.\n")
         (control / "control").chmod(0o644)
+        for name, (source, mode) in control_scripts(version).items():
+            shutil.copyfile(source, control / name)
+            (control / name).chmod(mode)
         for directory in [stage, *[path for path in stage.rglob("*") if path.is_dir()]]:
             directory.chmod(0o755)
         environment = os.environ.copy()

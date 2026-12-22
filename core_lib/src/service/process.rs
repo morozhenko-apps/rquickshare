@@ -111,25 +111,46 @@ pub fn check_native_settings(store: &super::native_settings::Store) -> Result<()
     Ok(())
 }
 
+/// On a successful, joined idle restart the installed worker can be replaced
+/// by its package-owned executable instead of recreating an old runtime.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServiceExit {
+    Stopped,
+    ReplaceExecutable,
+}
+
 /// The caller retains LaunchGuard across every joined generation.
 pub async fn serve_native_settings(
     directory: PathBuf,
     legacy: PathBuf,
     address: BusAddress,
     stop: CancellationToken,
-) -> Result<(), ProcessError> {
+) -> Result<ServiceExit, ProcessError> {
+    serve_native_settings_with_replacement(directory, legacy, address, stop, || {
+        packaged_executable_replaced(Path::new("/usr/libexec/rquickshare-daemon"))
+    })
+    .await
+}
+
+async fn serve_native_settings_with_replacement(
+    directory: PathBuf,
+    legacy: PathBuf,
+    address: BusAddress,
+    stop: CancellationToken,
+    replacement_ready: impl Fn() -> bool,
+) -> Result<ServiceExit, ProcessError> {
     use super::native_settings::{Store, StoreError};
     loop {
         if stop.is_cancelled() {
-            return Ok(());
+            return Ok(ServiceExit::Stopped);
         }
         let epoch = fresh_epoch()?;
-        let stream = tokio::select! { biased; _ = stop.cancelled() => return Ok(()), result = address.connect() => result? };
+        let stream = tokio::select! { biased; _ = stop.cancelled() => return Ok(ServiceExit::Stopped), result = address.connect() => result? };
         let Some(mut bus) = SelectionBus::connect_stoppable(stream, stop.clone())
             .await
             .map_err(ProcessError::Bus)?
         else {
-            return Ok(());
+            return Ok(ServiceExit::Stopped);
         };
         bus.set_journal(directory.clone());
         let store = Store::new(directory.clone(), legacy.clone());
@@ -164,7 +185,7 @@ pub async fn serve_native_settings(
         };
         if stop.is_cancelled() {
             bus.close_unstarted().await;
-            return Ok(());
+            return Ok(ServiceExit::Stopped);
         }
         let recovered = initial
             .as_ref()
@@ -198,7 +219,7 @@ pub async fn serve_native_settings(
                     let _ = runtime.shutdown().await;
                     if failed.is_none() {
                         bus.close_unstarted().await;
-                        return Ok(());
+                        return Ok(ServiceExit::Stopped);
                     }
                     runtime = match NativeRuntime::configuration_only(epoch, Limits::default()) {
                         Ok(runtime) => runtime,
@@ -229,7 +250,7 @@ pub async fn serve_native_settings(
                     bus.close_unstarted().await;
                     return match failed {
                         Some(Err(error)) => Err(error),
-                        _ => Ok(()),
+                        _ => Ok(ServiceExit::Stopped),
                     };
                 }
             }
@@ -241,7 +262,10 @@ pub async fn serve_native_settings(
         let restart = bus.restart_requested();
         outcome?;
         if !restart || stop.is_cancelled() {
-            return Ok(());
+            return Ok(ServiceExit::Stopped);
+        }
+        if replacement_ready() {
+            return Ok(ServiceExit::ReplaceExecutable);
         }
     }
 }
@@ -256,6 +280,107 @@ pub fn runtime_directory() -> Result<PathBuf, ProcessError> {
         return Err(ProcessError::Paths);
     }
     Ok(directory)
+}
+
+/// Compare executable identities rather than version strings or symlink text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutableGeneration {
+    Current,
+    Replaced,
+    Unknown,
+}
+
+fn executable_generation(running: &Path, installed: &Path) -> ExecutableGeneration {
+    match (std::fs::metadata(running), std::fs::metadata(installed)) {
+        (Ok(old), Ok(new)) if old.is_file() && new.is_file() => {
+            if (old.dev(), old.ino()) == (new.dev(), new.ino()) {
+                ExecutableGeneration::Current
+            } else {
+                ExecutableGeneration::Replaced
+            }
+        }
+        _ => ExecutableGeneration::Unknown,
+    }
+}
+
+/// A missing installed executable is not evidence that a replacement is ready.
+/// Callers must establish quiescence separately before acting on this result.
+pub fn installed_executable_generation(installed: &Path) -> ExecutableGeneration {
+    executable_generation(Path::new("/proc/self/exe"), installed)
+}
+
+#[cfg(test)]
+mod executable_generation_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_current_replaced_and_unavailable_executables() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = directory.path().join("installed");
+        let running = directory.path().join("running");
+        std::fs::write(&installed, b"old").unwrap();
+        std::fs::hard_link(&installed, &running).unwrap();
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Current
+        );
+        let candidate = directory.path().join("candidate");
+        std::fs::write(&candidate, b"new").unwrap();
+        std::fs::rename(candidate, &installed).unwrap();
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Replaced
+        );
+        std::fs::remove_file(&installed).unwrap();
+        assert_eq!(
+            executable_generation(&running, &installed),
+            ExecutableGeneration::Unknown
+        );
+        assert_eq!(
+            executable_generation(&running, directory.path()),
+            ExecutableGeneration::Unknown
+        );
+        assert_eq!(
+            executable_generation(&installed, &running),
+            ExecutableGeneration::Unknown
+        );
+    }
+}
+
+/// Development binaries must never be replaced with a host-installed binary.
+/// Linux marks an unlinked executable with the literal " (deleted)" suffix.
+fn matches_packaged_executable(running: &Path, installed: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let running = running.as_os_str().as_bytes();
+    let installed = installed.as_os_str().as_bytes();
+    running == installed || running.strip_suffix(b" (deleted)") == Some(installed)
+}
+
+pub fn packaged_executable_replaced(installed: &Path) -> bool {
+    std::fs::read_link("/proc/self/exe")
+        .is_ok_and(|running| matches_packaged_executable(&running, installed))
+        && installed_executable_generation(installed) == ExecutableGeneration::Replaced
+        && std::fs::metadata(installed).is_ok_and(|metadata| {
+            metadata.uid() == 0 && metadata.mode() & 0o111 != 0 && metadata.mode() & 0o022 == 0
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn packaged_worker_replacement_rejects_noninstalled_processes() {
+    let packaged = Path::new("/usr/libexec/rquickshare-daemon");
+    for (running, expected) in [
+        ("/usr/libexec/rquickshare-daemon", true),
+        ("/usr/libexec/rquickshare-daemon (deleted)", true),
+        ("/tmp/rquickshare-daemon (deleted)", false),
+        ("/usr/libexec/rquickshare-daemon-extra", false),
+        ("/usr/libexec/rquickshare-daemon (deleted) (deleted)", false),
+    ] {
+        assert_eq!(
+            matches_packaged_executable(Path::new(running), packaged),
+            expected
+        );
+    }
 }
 
 /// Keep this guard through joined shutdown. Never unlink the shared lock inode.
