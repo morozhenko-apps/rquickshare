@@ -1386,13 +1386,32 @@ impl Panel {
         self.render_rows(view, selection, ready, current);
         self.resize_to_content();
     }
+    fn measured_card_size(&self) -> (i32, i32) {
+        let width = self
+            .window
+            .measure(gtk::Orientation::Horizontal, -1)
+            .0
+            .max(420);
+        let height = self
+            .window
+            .measure(gtk::Orientation::Vertical, width)
+            .1
+            .max(1);
+        (width, height)
+    }
+    fn card_monitor_height(&self) -> Option<i32> {
+        self.window
+            .monitor()
+            .or_else(|| {
+                let surface = self.window.surface()?;
+                gtk::prelude::WidgetExt::display(&self.window).monitor_at_surface(&surface)
+            })
+            .map(|monitor| monitor.geometry().height())
+    }
     fn resize_to_content(&self) {
         // Keep the bottom toolbar visible on short monitors while using the
         // available vertical space for expanded details on larger monitors.
-        let monitor_height = self
-            .window
-            .monitor()
-            .map(|monitor| monitor.geometry().height());
+        let monitor_height = self.card_monitor_height();
         let scroll = self.builder.object::<gtk::ScrolledWindow>("nearby-scroll");
         if let Some(scroll) = &scroll {
             if let Some(height) = monitor_height {
@@ -1414,17 +1433,7 @@ impl Panel {
             self.window.set_default_size(420, 1);
             // At high text scaling the toolbar can need more than the nominal
             // width. Measuring height below the GTK minimum clips or warns.
-            let width = self
-                .window
-                .measure(gtk::Orientation::Horizontal, -1)
-                .0
-                .max(420);
-            let height = self
-                .window
-                .measure(gtk::Orientation::Vertical, width)
-                .1
-                .max(1);
-            (width, height)
+            self.measured_card_size()
         };
         let (mut width, mut height) = measure();
         if let Some(scroll) = &scroll {
@@ -1435,7 +1444,7 @@ impl Panel {
                 (width, height) = measure();
             }
         }
-        self.clamp_moved_surface(height);
+        self.clamp_moved_surface(width, height);
         self.window.set_default_size(width, height);
         if std::env::var_os("RQUICKSHARE_UI_DEBUG").is_some() {
             eprintln!(
@@ -1601,11 +1610,7 @@ impl Panel {
         self.present_surface()
     }
     fn place_at(&self, point: (i32, i32)) -> bool {
-        let height = self
-            .window
-            .measure(gtk::Orientation::Vertical, 420)
-            .1
-            .max(1);
+        let (width, height) = self.measured_card_size();
         let monitors = gtk::prelude::WidgetExt::display(&self.window).monitors();
         for monitor in monitors.iter::<gtk::gdk::Monitor>().filter_map(Result::ok) {
             let geometry = monitor.geometry();
@@ -1617,7 +1622,7 @@ impl Panel {
                     height: geometry.height(),
                 },
                 point,
-                (420, height),
+                (width, height),
             ) else {
                 continue;
             };

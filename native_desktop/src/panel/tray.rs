@@ -294,8 +294,8 @@ pub(super) fn verify_tray_projection(panel: &Rc<Panel>) {
         .builder
         .object::<gtk::ScrolledWindow>("nearby-scroll")
         .unwrap();
-    if let Some(monitor) = panel.window.monitor() {
-        if panel.window.default_height() <= monitor.geometry().height() {
+    if let Some(available) = panel.card_monitor_height() {
+        if panel.window.default_height() <= available {
             assert_eq!(scroll.vscrollbar_policy(), gtk::PolicyType::Never);
         }
     }

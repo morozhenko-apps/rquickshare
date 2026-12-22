@@ -58,18 +58,18 @@ impl Panel {
             .filter_map(Result::ok)
             .any(|item| item == monitor);
         let geometry = monitor.geometry();
-        let height = self
-            .window
-            .measure(gtk::Orientation::Vertical, 420)
-            .1
-            .max(1);
+        let (width, height) = self.measured_card_size();
         if !present
-            || clamp_position((0, 0), (420, height), (geometry.width(), geometry.height()))
-                .is_none()
+            || clamp_position(
+                (0, 0),
+                (width, height),
+                (geometry.width(), geometry.height()),
+            )
+            .is_none()
         {
             return false;
         }
-        self.clamp_moved_surface(height);
+        self.clamp_moved_surface(width, height);
         self.window.present();
         self.sync_tray_menu();
         true
@@ -96,7 +96,7 @@ impl Panel {
         }
         self.model.borrow_mut().position_pinned = true;
     }
-    pub(super) fn clamp_moved_surface(&self, height: i32) {
+    pub(super) fn clamp_moved_surface(&self, width: i32, height: i32) {
         if !self.layer || !self.model.borrow().position_pinned {
             return;
         }
@@ -114,7 +114,7 @@ impl Panel {
                 self.window.margin(horizontal),
                 self.window.margin(LayerEdge::Bottom),
             ),
-            (420, height),
+            (width, height),
             (geometry.width(), geometry.height()),
         ) {
             self.window.set_margin(horizontal, side);
