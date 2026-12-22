@@ -78,7 +78,7 @@ def deliver(call, repo, version, revision, note):
     if not REPO.fullmatch(repo):
         raise ValueError("Invalid repository identity")
     tag = tag_from_version(version)
-    title = "rQuickShare " + version
+    title = "rQuickShare Native " + version
     expected = body(version, revision, note)
     if read(call, repo, tag, title, expected):
         return

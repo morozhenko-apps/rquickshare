@@ -1,5 +1,5 @@
 [Unit]
-Description=rQuickShare tray client
+Description=rQuickShare Native tray client
 PartOf=graphical-session.target
 Wants=rquickshare-daemon.service
 After=graphical-session-pre.target dbus.socket rquickshare-daemon.service

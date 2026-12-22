@@ -417,3 +417,8 @@ fn given_repeated_language_refresh_when_projection_is_constant_then_every_revisi
         assert!(!receiver.borrow().exhausted);
     }
 }
+
+#[test]
+fn about_action_uses_the_short_localized_caption_key() {
+    assert_eq!(Action::About.label(), crate::i18n::label("Tray About"));
+}

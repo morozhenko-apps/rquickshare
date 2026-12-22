@@ -2626,6 +2626,7 @@ name = "rquickshare-desktop"
 version = "1.0.1"
 dependencies = [
  "futures",
+ "gdk-pixbuf",
  "glycin",
  "gtk4",
  "gtk4-layer-shell",

@@ -65,15 +65,18 @@ run_target() {
   if [[ "$mode" == stable ]]; then
     expected=$count
     echo "Native GTK $target standard suite: all $expected tests once, including selected risk probes."
-    output="$("${cargo_cmd[@]}" "${target_args[@]}" 2>&1)" || {
-      printf '%s\n' "$output"
+    local output_file
+    output_file="$(mktemp)"
+    if ! "${cargo_cmd[@]}" "${target_args[@]}" 2>&1 | tee "$output_file"; then
+      rm -f "$output_file"
       exit 1
-    }
-    printf '%s\n' "$output"
-    if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" <<< "$output"; then
+    fi
+    if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" "$output_file"; then
+      rm -f "$output_file"
       echo "Native GTK $target stable count mismatch (expected $expected)" >&2
       exit 1
     fi
+    rm -f "$output_file"
     return 0
   fi
 

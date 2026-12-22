@@ -36,7 +36,7 @@ SECTIONS = (
     }),
     ("service", "Desktop Entry", "Name", {
         "Type": "Service",
-        "Name": "Send with rQuickShare",
+        "Name": "Send with rQuickShare Native",
         "MimeType": "application/octet-stream;inode/directory;",
         "Actions": "Send;",
         "X-KDE-Protocols": "file",
@@ -45,7 +45,7 @@ SECTIONS = (
         "X-KDE-Priority": "TopLevel",
     }),
     ("service", "Desktop Action Send", "Name", {
-        "Name": "Send with rQuickShare…",
+        "Name": "Send with rQuickShare Native…",
         "Icon": "document-send",
         "Exec": "rquickshare send -- %U",
     }),
@@ -151,7 +151,7 @@ class NativeDesktopAssetsTests(unittest.TestCase):
             for text in ("ASCII ~ text", "café العربية 中文 क\u200dष", "a\u00a0b", "a\u202fb"):
                 with self.subTest(locale=locale, text=text):
                     entries = self.fresh()
-                    header = text + " rQuickShare"
+                    header = text + " rQuickShare Native"
                     entries["application"]["Desktop Entry"][f"Comment[{locale}]"] = text
                     entries["service"]["Desktop Entry"][f"Name[{locale}]"] = header
                     entries["service"]["Desktop Action Send"][f"Name[{locale}]"] = header + "…"

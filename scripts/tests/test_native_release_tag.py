@@ -68,7 +68,7 @@ class NativeReleaseTagTests(unittest.TestCase):
                 args = json.loads(calls.read_text())
                 self.assertEqual(args[:8], ["release", "create", "native/v" + version, "--repo",
                                             "example/rquickshare", "--verify-tag",
-                                            "--title", "rQuickShare " + version])
+                                            "--title", "rQuickShare Native " + version])
                 self.assertEqual(args[8], "--notes-file")
                 self.assertEqual(len(args), 10)
                 notes = json.loads(state.read_text())[0]["body"]

@@ -220,7 +220,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         expected = [
             (self.preflight, dict(scope=5, rust_format=10, frontend=10,
                                   core_tests=20, clippy=20, admission=5)),
-            (self.gtk, dict(scope=5, native_gtk=20, admission=5)),
+            (self.gtk, dict(scope=5, native_gtk=30, admission=5)),
         ]
         for doc, budgets in expected:
             with self.subTest(workflow=doc['name']):

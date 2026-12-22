@@ -40,6 +40,30 @@ for size, source in [(32, "32x32.png"), (128, "128x128.png"), (256, "128x128@2x.
 # Immutable historical package assets admitted only while verifying a previous
 # authenticated archive. New candidates must match the current source exactly.
 HISTORICAL_ASSET_SHA256 = {
+    ("1.0.0-1", "usr/share/icons/hicolor/32x32/apps/rquickshare.png"):
+        "f515c6f17de2f55da07e2e37a4f9b6573943cb28103a0600e30034666800c30c",
+    ("1.0.0-1", "usr/share/icons/hicolor/128x128/apps/rquickshare.png"):
+        "3617712b2506319bedbdd8f0b2fd6d8bcd62320c4518531daf53e56aefefdfb5",
+    ("1.0.0-1", "usr/share/icons/hicolor/256x256/apps/rquickshare.png"):
+        "24fbeec1d235ea1ec858c9cf6956026d13dedfc3383a09ddd7601a4c13c67a6f",
+    ("1.0.1-1", "usr/share/icons/hicolor/32x32/apps/rquickshare.png"):
+        "f515c6f17de2f55da07e2e37a4f9b6573943cb28103a0600e30034666800c30c",
+    ("1.0.1-1", "usr/share/icons/hicolor/128x128/apps/rquickshare.png"):
+        "3617712b2506319bedbdd8f0b2fd6d8bcd62320c4518531daf53e56aefefdfb5",
+    ("1.0.1-1", "usr/share/icons/hicolor/256x256/apps/rquickshare.png"):
+        "24fbeec1d235ea1ec858c9cf6956026d13dedfc3383a09ddd7601a4c13c67a6f",
+    ("1.0.0-1", "usr/lib/systemd/user/rquickshare-daemon.service"):
+        "c78a7b063be536ec078b68fc20f18ad361fab317ebbc13b3dc51c5fa5fd2a115",
+    ("1.0.0-1", "usr/lib/systemd/user/rquickshare-desktop.service"):
+        "86d3f2eca1a5d01185fff245c3e6c3db6cb33923718a85984ac2ed65989fadef",
+    ("1.0.0-1", "usr/share/kio/servicemenus/io.github.morozhenko_apps.RQuickShare.Send.desktop"):
+        "81a1a735dd6e75bb2d4021c0f3bfb5faab9b0067c7bd0e41efa080f77d47d242",
+    ("1.0.1-1", "usr/lib/systemd/user/rquickshare-daemon.service"):
+        "c78a7b063be536ec078b68fc20f18ad361fab317ebbc13b3dc51c5fa5fd2a115",
+    ("1.0.1-1", "usr/lib/systemd/user/rquickshare-desktop.service"):
+        "86d3f2eca1a5d01185fff245c3e6c3db6cb33923718a85984ac2ed65989fadef",
+    ("1.0.1-1", "usr/share/kio/servicemenus/io.github.morozhenko_apps.RQuickShare.Send.desktop"):
+        "81a1a735dd6e75bb2d4021c0f3bfb5faab9b0067c7bd0e41efa080f77d47d242",
     ("1.0.0-1", "usr/share/doc/rquickshare-native/README.md"):
         "4eafd5100f7ee1be61cc0b130578b61b9c21a6671e34dc89dc244aea7c5cb48b",
 }
@@ -116,7 +140,7 @@ def validate_localized_desktop_entries(application, service):
     }
     menu_base = {
         "Type": "Service",
-        "Name": "Send with rQuickShare",
+        "Name": "Send with rQuickShare Native",
         "MimeType": "application/octet-stream;inode/directory;",
         "Actions": "Send;",
         "X-KDE-Protocols": "file",
@@ -125,7 +149,7 @@ def validate_localized_desktop_entries(application, service):
         "X-KDE-Priority": "TopLevel",
     }
     action_base = {
-        "Name": "Send with rQuickShare…",
+        "Name": "Send with rQuickShare Native…",
         "Icon": "document-send",
         "Exec": "rquickshare send -- %U",
     }
@@ -160,7 +184,7 @@ def validate_localized_desktop_entries(application, service):
     for locale in DESKTOP_LOCALES:
         header = service["Desktop Entry"][f"Name[{locale}]"]
         action = service["Desktop Action Send"][f"Name[{locale}]"]
-        require("rQuickShare" in header and not header.endswith("…"), f"Incorrect Dolphin caption: {locale}")
+        require("rQuickShare Native" in header and not header.endswith("…"), f"Incorrect Dolphin caption: {locale}")
         require(action == header + "…", f"Incorrect Dolphin actionable caption: {locale}")
 
 def validate_assets():
@@ -309,7 +333,7 @@ def build(args):
         require(dependencies.startswith("shlibs:Depends="), "Missing generated ELF dependencies")
         depends = dependencies.removeprefix("shlibs:Depends=") + ", libgtk-4-1 (>= 4.12), systemd, libpam-systemd, dbus-user-session, bluez, xdg-desktop-portal, bubblewrap, glycin-loaders (>= 2.1)"
         validate_metadata({"Package": "rquickshare-native", "Version": version, "Architecture": architecture, "Depends": depends, "Conflicts": "rquickshare", "Replaces": "rquickshare"})
-        (control / "control").write_text(f"Package: rquickshare-native\nVersion: {version}\nArchitecture: {architecture}\nConflicts: rquickshare\nReplaces: rquickshare\nMaintainer: rQuickShare contributors <noreply@github.com>\nSection: net\nPriority: optional\nDepends: {depends}\nRecommends: xdg-desktop-portal-kde\nDescription: Native nearby file and text sharing\n GTK4 tray client and independently owned transfer daemon.\n")
+        (control / "control").write_text(f"Package: rquickshare-native\nVersion: {version}\nArchitecture: {architecture}\nConflicts: rquickshare\nReplaces: rquickshare\nMaintainer: rQuickShare contributors <noreply@github.com>\nSection: net\nPriority: optional\nDepends: {depends}\nRecommends: xdg-desktop-portal-kde\nDescription: rQuickShare Native nearby file and text sharing\n GTK4 tray client and independently owned transfer daemon.\n")
         (control / "control").chmod(0o644)
         for directory in [stage, *[path for path in stage.rglob("*") if path.is_dir()]]:
             directory.chmod(0o755)
