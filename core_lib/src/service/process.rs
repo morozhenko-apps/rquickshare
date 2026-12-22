@@ -258,6 +258,55 @@ pub fn runtime_directory() -> Result<PathBuf, ProcessError> {
     Ok(directory)
 }
 
+/// Compare executable identities rather than version strings or symlink text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutableGeneration {
+    Current,
+    Replaced,
+    Unknown,
+}
+
+fn executable_generation(running: &Path, installed: &Path) -> ExecutableGeneration {
+    match (std::fs::metadata(running), std::fs::metadata(installed)) {
+        (Ok(old), Ok(new)) if old.is_file() && new.is_file() => {
+            if (old.dev(), old.ino()) == (new.dev(), new.ino()) {
+                ExecutableGeneration::Current
+            } else {
+                ExecutableGeneration::Replaced
+            }
+        }
+        _ => ExecutableGeneration::Unknown,
+    }
+}
+
+/// A missing installed executable is not evidence that a replacement is ready.
+/// Callers must establish quiescence separately before acting on this result.
+pub fn installed_executable_generation(installed: &Path) -> ExecutableGeneration {
+    executable_generation(Path::new("/proc/self/exe"), installed)
+}
+
+#[cfg(test)]
+mod executable_generation_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_current_replaced_and_unavailable_executables() {
+        let directory = tempfile::tempdir().unwrap();
+        let installed = directory.path().join("installed");
+        let running = directory.path().join("running");
+        std::fs::write(&installed, b"old").unwrap();
+        std::fs::hard_link(&installed, &running).unwrap();
+        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Current);
+        let candidate = directory.path().join("candidate");
+        std::fs::write(&candidate, b"new").unwrap();
+        std::fs::rename(candidate, &installed).unwrap();
+        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Replaced);
+        std::fs::remove_file(&installed).unwrap();
+        assert_eq!(executable_generation(&running, &installed), ExecutableGeneration::Unknown);
+        assert_eq!(executable_generation(&running, directory.path()), ExecutableGeneration::Unknown);
+    }
+}
+
 /// Keep this guard through joined shutdown. Never unlink the shared lock inode.
 pub struct LaunchGuard {
     _file: File,
