@@ -372,3 +372,40 @@ async fn given_packaged_desktop_activation_when_manager_admits_then_existing_des
     })
     .await;
 }
+
+#[tokio::test]
+async fn given_advertised_service_without_systemd_feature_when_checked_then_only_exact_target_is_supported() {
+    crate::service::client::tests::scenario(async {
+        let desktop = crate::service::client::desktop::SERVICE;
+        for (target, other) in [(SERVICE, desktop), (desktop, SERVICE)] {
+            let bus = PrivateBus::with_advertised_service_without_systemd(target);
+            let connection = bus.client().await;
+            let broker = Bus {
+                connection: &connection,
+                target,
+            };
+            let features: zbus::zvariant::OwnedValue = broker
+                .call("org.freedesktop.DBus.Properties", "Get", &(BROKER, "Features"))
+                .await
+                .unwrap()
+                .body()
+                .deserialize()
+                .unwrap();
+            assert!(!Vec::<String>::try_from(features)
+                .unwrap()
+                .iter()
+                .any(|feature| feature == "SystemdActivation"));
+            assert_eq!(broker.supported().await, Ok(true));
+            let unrelated = Bus {
+                connection: &connection,
+                target: other,
+            };
+            assert_eq!(unrelated.supported().await, Ok(false));
+            // The packaged executable fallback must not start an application.
+            assert_eq!(ensure(&broker).await, Err(ActivationError::Unavailable));
+            assert_eq!(broker.owner().await, Ok(None));
+            connection.close().await.unwrap();
+        }
+    })
+    .await;
+}
