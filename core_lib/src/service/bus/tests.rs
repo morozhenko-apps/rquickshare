@@ -18,15 +18,18 @@ impl PrivateBus {
         self.address.clone()
     }
     pub(crate) fn new() -> Self {
-        Self::configured(None)
+        Self::configured(None, false)
     }
     pub(crate) fn with_systemd_activation() -> Self {
-        Self::configured(Some(SERVICE))
+        Self::configured(Some(SERVICE), true)
     }
     pub(crate) fn with_desktop_activation() -> Self {
-        Self::configured(Some(crate::service::client::desktop::SERVICE))
+        Self::configured(Some(crate::service::client::desktop::SERVICE), true)
     }
-    fn configured(systemd: Option<&str>) -> Self {
+    pub(crate) fn with_advertised_service_without_systemd(service: &str) -> Self {
+        Self::configured(Some(service), false)
+    }
+    fn configured(systemd: Option<&str>, systemd_activation: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let address = format!("unix:path={}", directory.path().join("bus").display());
         let mut command = Command::new("dbus-daemon");
@@ -43,10 +46,10 @@ impl PrivateBus {
                 ),
             )
             .unwrap();
-            command
-                .arg("--systemd-activation")
-                .arg("--config-file")
-                .arg(config);
+            if systemd_activation {
+                command.arg("--systemd-activation");
+            }
+            command.arg("--config-file").arg(config);
         } else {
             command.arg("--session");
         }
