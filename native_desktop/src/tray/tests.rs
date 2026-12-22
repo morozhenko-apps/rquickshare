@@ -58,10 +58,7 @@ async fn given_private_kde_watcher_when_registered_activated_and_lost_then_lates
         crate::i18n::label("Send and receive nearby files")
     );
     assert!(!item.get_property::<bool>("ItemIsMenu").await.unwrap());
-    assert_eq!(
-        item.get_property::<String>("IconName").await.unwrap(),
-        ""
-    );
+    assert_eq!(item.get_property::<String>("IconName").await.unwrap(), "");
     let pixmaps = item.get_property::<Pixmaps>("IconPixmap").await.unwrap();
     assert_eq!(
         pixmaps
