@@ -25,6 +25,14 @@ Publish immutable objects conditionally, compare prior authenticated state befor
 
 The tagged native release requires finalized English user-facing notes in `release/notes.json` (`version` and `notes`, matching the exact native version, 1–500 Unicode characters). The sole enabled target is the native amd64 DEB. The package and checksum cross the build gate by exact artifact ID; the temporary manifest freezes their digests, source identity and notes. Delivery revalidates the manifest. GitHub Release is text-only; conflicting existing metadata fails closed. Signing freezes the exact candidate and authenticated previous public APT metadata, source and package digests, and previous latest-pointer identity; delivery restores the previous immutable package bytes and verifies the approved public keyring and snapshot digest. No package duplicate or private key material enters snapshot transport. A delivery retry permits only the original or exact candidate index and pointer state, checks committed objects without rewriting them, and fails closed on conflicts or nonadvancing signing identities. The protected signing and delivery jobs use existing approval boundaries; no new provider grants are implied. Cleanup follows verified archive acquisition and metadata readback, deleting only the three exact temporary artifact IDs with one-day expiry. Expired snapshots require explicit reconciliation before any new release attempt. Native and live publication acceptance remain separate.
 
+The next authorized forward native release uses common public manifest schema 2
+with the exact verified native DEB descriptor and Debian revision. Recovery and
+signing admission accept previous schema 1 and schema 2 only against the
+authenticated signed APT package identity. A same-version signed-index refresh
+verifies and retains the exact already-published pointer bytes, including legacy
+schema 1; it never migrates or replaces the accepted pointer. Signed APT and
+existing immutable paths stay unchanged. No new platform or release is enabled.
+
 Keep signing custody, operational credentials, infrastructure layout and recovery procedures outside public documentation. No production write, signing or tag without explicit authorization. Release workflows and distribution scripts are the executable contracts.
 
 ## Maintenance
