@@ -947,3 +947,64 @@ fn paint_window(window: &gtk::Window, name: &str, force: bool) {
         "actual card frame did not become renderable"
     );
 }
+
+#[test]
+fn given_package_upgrade_when_local_or_service_state_is_not_proven_idle_then_defer() {
+    let baseline = PanelState {
+        view: Some(Arc::new(StateView {
+            sources: vec![],
+            epoch: 1,
+            revision: 1,
+            lifecycle: Lifecycle::Running,
+            synchronized: true,
+            resources: ResourceUsage::default(),
+            endpoints: vec![],
+            selections: vec![],
+            transfers: vec![],
+            warnings: vec![],
+            notices: vec![],
+        })),
+        ..Default::default()
+    };
+    assert!(upgrade_state_idle(&baseline));
+    let blocked_flags: [fn(&mut PanelState); 6] = [
+        |s| s.busy = true,
+        |s| s.pending = true,
+        |s| s.text_pending = true,
+        |s| s.disconnected = true,
+        |s| s.settings_pending = true,
+        |s| s.visibility_pending = true,
+    ];
+    for block in blocked_flags {
+        let mut state = baseline.clone();
+        block(&mut state);
+        assert!(!upgrade_state_idle(&state));
+    }
+    let mut state = baseline.clone();
+    Arc::make_mut(state.view.as_mut().unwrap()).lifecycle = Lifecycle::Draining;
+    assert!(!upgrade_state_idle(&state));
+    Arc::make_mut(state.view.as_mut().unwrap()).lifecycle = Lifecycle::Stopped;
+    assert!(upgrade_state_idle(&state));
+    Arc::make_mut(state.view.as_mut().unwrap()).synchronized = false;
+    assert!(!upgrade_state_idle(&state));
+    for resources in [
+        ResourceUsage {
+            selections: 1,
+            ..Default::default()
+        },
+        ResourceUsage {
+            reserved_handles: 1,
+            ..Default::default()
+        },
+        ResourceUsage {
+            selected_bytes: 1,
+            ..Default::default()
+        },
+    ] {
+        let mut state = baseline.clone();
+        Arc::make_mut(state.view.as_mut().unwrap()).resources = resources;
+        assert!(!upgrade_state_idle(&state));
+    }
+    state.view = None;
+    assert!(!upgrade_state_idle(&state));
+}

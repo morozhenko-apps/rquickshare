@@ -94,6 +94,8 @@ pub struct SelectionBus {
     configuration_only: bool,
     pending_restart: Option<Message>,
     restart_requested: bool,
+    upgrade_monitor: Option<super::upgrade_ready::ReplacementMonitor>,
+    upgrade_guard: Option<super::process::LaunchGuard>,
 }
 
 impl SelectionBus {
@@ -177,6 +179,8 @@ impl SelectionBus {
             configuration_only: false,
             pending_restart: None,
             restart_requested: false,
+            upgrade_monitor: None,
+            upgrade_guard: None,
             wakeup: None,
         };
         let initialization = async {
@@ -258,6 +262,19 @@ impl SelectionBus {
             settings.mark_unapplied();
         }
     }
+    pub(super) fn set_upgrade_monitor(
+        &mut self,
+        monitor: Option<super::upgrade_ready::ReplacementMonitor>,
+    ) {
+        self.upgrade_monitor = monitor;
+    }
+    fn restart_settings_ready(&self) -> bool {
+        self.name_apply.is_none()
+            && self.settings.as_ref().is_some_and(|settings| {
+                let view = settings.view();
+                settings.idle() && view.configured && matches!(view.error, 0 | 4)
+            })
+    }
     pub(super) fn restart_requested(&self) -> bool {
         self.restart_requested
     }
@@ -335,6 +352,32 @@ impl SelectionBus {
                 _ = stop.cancelled() => return Ok(()),
                 _ = failure.cancelled() => return Err(BusError::Transport),
                 result = runtime.step(), if !self.configuration_only => result.map_err(BusError::Runtime)?,
+                ready = async {
+                    match self.upgrade_monitor.as_mut() {
+                        Some(monitor) => monitor.next().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    match ready {
+                        Some(true) if self.restart_settings_ready() && self.file_job.is_none() => {
+                            // Desktop owns its own preparation state. When present it
+                            // coordinates through Settings.Restart instead.
+                            if let Ok(guard) = super::process::runtime_directory()
+                                .and_then(|path| super::process::LaunchGuard::acquire_desktop(&path))
+                            {
+                                if runtime.restart_if_idle() {
+                                    self.upgrade_guard = Some(guard);
+                                    self.restart_requested = true;
+                                    return Ok(());
+                                }
+                            }
+                        }
+                        None => {
+                            if let Some(monitor) = self.upgrade_monitor.take() { monitor.close().await; }
+                        }
+                        _ => {}
+                    }
+                }
                 changed = visibility.changed() => {
                     changed.map_err(|_| BusError::Transport)?;
                     let (_, revision, _) = visibility.observation();
@@ -421,10 +464,7 @@ impl SelectionBus {
             }
             if let Some(message) = self.pending_restart.take() {
                 let header = message.header();
-                let ready = self.settings.as_ref().is_some_and(|settings| {
-                    let view = settings.view();
-                    settings.idle() && view.configured && matches!(view.error, 0 | 4)
-                });
+                let ready = self.restart_settings_ready();
                 if ready && self.file_job.is_none() && runtime.restart_if_idle() {
                     self.restart_requested = true;
                     tokio::select! { biased;
@@ -478,6 +518,9 @@ impl SelectionBus {
             return;
         }
         self.closed.cancel();
+        if let Some(monitor) = self.upgrade_monitor.take() {
+            monitor.close().await;
+        }
         if let Some(job) = self.file_job.take() {
             let _ = job.await;
         }

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Remove only the package-owned readiness receipt after removal/purge.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+case "${1:-}" in remove|purge) ;; *) exit 0 ;; esac
+root=${DPKG_ROOT:-/}
+case "$root" in /*) ;; *) exit 1 ;; esac
+cd "$root"
+state=var/lib/rquickshare-native
+[ ! -L "$state" ] || exit 1
+[ -d "$state" ] || exit 0
+[ "$(stat -c '%u:%a' "$state")" = "$(id -u):755" ] || exit 1
+rm -f -- "$state/ready-v1.sha256"
+rmdir -- "$state" 2>/dev/null || true

@@ -126,9 +126,17 @@ pub async fn serve_native_settings(
     address: BusAddress,
     stop: CancellationToken,
 ) -> Result<ServiceExit, ProcessError> {
-    serve_native_settings_with_replacement(directory, legacy, address, stop, || {
-        packaged_executable_replaced(Path::new("/usr/libexec/rquickshare-daemon"))
-    })
+    serve_native_settings_with_replacement(
+        directory,
+        legacy,
+        address,
+        stop,
+        Some(Path::new("/usr/libexec/rquickshare-daemon")),
+        || {
+            packaged_executable_replaced(Path::new("/usr/libexec/rquickshare-daemon"))
+                && super::upgrade_ready::PackageReadinessProbe::default().ready()
+        },
+    )
     .await
 }
 
@@ -137,9 +145,11 @@ async fn serve_native_settings_with_replacement(
     legacy: PathBuf,
     address: BusAddress,
     stop: CancellationToken,
-    replacement_ready: impl Fn() -> bool,
+    installed_worker: Option<&'static Path>,
+    replacement_ready: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<ServiceExit, ProcessError> {
     use super::native_settings::{Store, StoreError};
+    let replacement_ready = std::sync::Arc::new(replacement_ready);
     loop {
         if stop.is_cancelled() {
             return Ok(ServiceExit::Stopped);
@@ -255,6 +265,12 @@ async fn serve_native_settings_with_replacement(
                 }
             }
         }
+        bus.set_upgrade_monitor(installed_worker.and_then(|worker| {
+            super::upgrade_ready::ReplacementMonitor::spawn(
+                &tokio::runtime::Handle::current(),
+                worker,
+            )
+        }));
         let outcome = bus
             .run_prepared(&mut runtime, stop.clone())
             .await
@@ -264,7 +280,11 @@ async fn serve_native_settings_with_replacement(
         if !restart || stop.is_cancelled() {
             return Ok(ServiceExit::Stopped);
         }
-        if replacement_ready() {
+        let check = replacement_ready.clone();
+        let ready = tokio::task::spawn_blocking(move || check())
+            .await
+            .unwrap_or(false);
+        if ready && !stop.is_cancelled() {
             return Ok(ServiceExit::ReplaceExecutable);
         }
     }
@@ -356,9 +376,16 @@ fn matches_packaged_executable(running: &Path, installed: &Path) -> bool {
     running == installed || running.strip_suffix(b" (deleted)") == Some(installed)
 }
 
-pub fn packaged_executable_replaced(installed: &Path) -> bool {
+pub fn running_packaged_worker(installed: &Path) -> bool {
     std::fs::read_link("/proc/self/exe")
         .is_ok_and(|running| matches_packaged_executable(&running, installed))
+        && std::fs::metadata("/proc/self/exe").is_ok_and(|metadata| {
+            metadata.uid() == 0 && metadata.mode() & 0o111 != 0 && metadata.mode() & 0o022 == 0
+        })
+}
+
+pub fn packaged_executable_replaced(installed: &Path) -> bool {
+    running_packaged_worker(installed)
         && installed_executable_generation(installed) == ExecutableGeneration::Replaced
         && std::fs::metadata(installed).is_ok_and(|metadata| {
             metadata.uid() == 0 && metadata.mode() & 0o111 != 0 && metadata.mode() & 0o022 == 0

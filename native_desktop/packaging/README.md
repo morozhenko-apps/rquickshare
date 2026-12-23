@@ -25,4 +25,6 @@ Dolphin uses the explicit local-file preparation entrypoint. Selection alone doe
 
 ## Updates and release
 
+Stable packages include the exact two-worker readiness manifest and a configuration script that publishes its verified receipt only after both executables match. The script does not start, enable or stop user-session services; the session owns safe replacement. The version-specific 1.0.3 migration remains the explicit exception. Historical and development package handling remains separate.
+
 APT owns native package updates; the application does not download or install packages. A Debian revision is tracked in `release.toml`; a new artifact at the same product version must use a new revision. Never overwrite published bytes. Signed archive, immutable package verification and owner-authorized release gates are defined in [Operations](../../docs/RQUICKSHARE_OPERATIONS.md). Installed acceptance is separate; see [Testing](../../docs/RQUICKSHARE_TESTING.md).

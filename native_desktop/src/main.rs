@@ -197,6 +197,7 @@ fn run_worker(mut options: Options) -> Result<(), RunError> {
             && rqs_lib::service::process::packaged_executable_replaced(std::path::Path::new(
                 "/usr/bin/rquickshare",
             ))
+            && rqs_lib::service::upgrade_ready::PackageReadinessProbe::default().ready()
         {
             return Ok(true);
         }
@@ -350,6 +351,15 @@ fn run_gui(
     let tasks_ui = tasks.clone();
     let failure = Rc::new(Cell::new(None));
     let failure_ui = failure.clone();
+    let upgrade_monitor = if options.preview {
+        None
+    } else {
+        rqs_lib::service::upgrade_ready::ReplacementMonitor::spawn(
+            runtime.handle(),
+            std::path::Path::new("/usr/bin/rquickshare"),
+        )
+    };
+    let upgrade_updates = upgrade_monitor.as_ref().map(|monitor| monitor.subscribe());
     application.connect_activate(move |application| {
         let quit = application.clone();
         let process_stop = process_stop.clone();
@@ -365,6 +375,15 @@ fn run_gui(
             ingress_ui.clone(),
             !options.preview,
         );
+        if let Some(updates) = upgrade_updates.clone() {
+            let weak = Rc::downgrade(&panel);
+            let application = application.clone();
+            tasks_ui.borrow_mut().push(follow(updates, stop_ui.clone(), move |ready| {
+                if ready {
+                    if let Some(panel) = weak.upgrade() { panel.request_package_upgrade(&application); }
+                }
+            }));
+        }
         if let Some(handle) = &login_handle { panel.bind_login(handle.clone()); }
         if let Some(updates) = login_updates.clone() {
             let weak = Rc::downgrade(&panel);
@@ -536,6 +555,9 @@ fn run_gui(
             let _ = desktop.close().await;
         }
         ingress.close().await;
+        if let Some(monitor) = upgrade_monitor {
+            monitor.close().await;
+        }
         if let Some(login) = login {
             login.close().await;
         }

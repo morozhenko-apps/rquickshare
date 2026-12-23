@@ -419,6 +419,18 @@ impl Editor {
         editor.refresh();
         window.present();
     }
+    pub(super) fn blocks_upgrade(&self) -> bool {
+        self.window.is_visible()
+            || self.dirty.get()
+            || self.login_dirty.get()
+            || self.busy.get()
+            || self.login_busy.get()
+            || self.confirming.get()
+            || self.loading.get()
+            || self.login_loading.get()
+            || self.dialog.borrow().is_some()
+            || self.file.borrow().is_some()
+    }
     #[cfg(test)]
     pub fn is_dirty(&self) -> bool {
         self.dirty.get()

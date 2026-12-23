@@ -71,7 +71,7 @@ impl Panel {
             let application = application.clone();
             action.connect_activate(move |_, _| {
                 let Some(panel) = weak.upgrade() else { return };
-                if panel.model.borrow().closing {
+                if panel.model.borrow().closing || panel.model.borrow().upgrade_permit.is_some() {
                     return;
                 }
                 match name {

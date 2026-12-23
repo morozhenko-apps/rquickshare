@@ -106,6 +106,7 @@ struct Model {
     ingress: IngressState,
     dialog: Option<gio::Cancellable>,
     dialog_permit: Option<PreparationPermit>,
+    upgrade_permit: Option<PreparationPermit>,
     desktop: DesktopState,
     last_hint: Option<(i32, i32)>,
     waiting: bool,
@@ -405,6 +406,25 @@ pub fn controls_ready(state: &PanelState, local_busy: bool) -> bool {
             .as_ref()
             .is_some_and(|view| view.synchronized && view.lifecycle == Lifecycle::Running)
 }
+fn upgrade_state_idle(state: &PanelState) -> bool {
+    !state.busy
+        && !state.pending
+        && !state.text_pending
+        && !state.disconnected
+        && !state.settings_pending
+        && !state.visibility_pending
+        && state.view.as_ref().is_some_and(|view| {
+            view.synchronized
+                && view.lifecycle != Lifecycle::Draining
+                && view.selections.is_empty()
+                && view.sources.is_empty()
+                && view.resources == rqs_lib::service::ResourceUsage::default()
+                && view.transfers.iter().all(|transfer| {
+                    transfer.phase.is_terminal() && transfer.pending_control.is_none()
+                })
+        })
+}
+
 fn error_message(error: Option<rqs_lib::service::client::ClientError>) -> &'static str {
     use rqs_lib::service::client::ClientError::*;
     match error {
@@ -648,6 +668,84 @@ impl Panel {
         panel.render();
         panel
     }
+    /// The local preparation gate is held until the daemon authoritatively
+    /// fences the idle generation. A rejected request leaves the panel intact.
+    pub fn request_package_upgrade(self: &Rc<Self>, application: &gtk::Application) {
+        {
+            let model = self.model.borrow();
+            if model.preview
+                || model.closing
+                || model.waiting
+                || model.input_active
+                || model.dialog.is_some()
+                || model.ingress.busy
+                || model.desktop.staging
+                || model.upgrade_permit.is_some()
+                || self.window.is_visible()
+                || self
+                    .settings_owner
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|editor| editor.blocks_upgrade())
+                || self
+                    .about
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|about| about.window.is_visible())
+                || self
+                    .transfers
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|window| window.is_visible())
+                || self.composer.borrow().is_some()
+                || self.image.borrow().is_some()
+                || self.text_review.borrow().is_some()
+                || self.reveal.borrow().is_some()
+                || self.results.borrow().has_unreviewed_work()
+                || !upgrade_state_idle(&model.state)
+            {
+                return;
+            }
+        }
+        let Some(handle) = &self.handle else { return };
+        let Some(permit) = self.ingress.gate.try_acquire() else {
+            return;
+        };
+        let Ok(completion) = handle.restart_service() else {
+            return;
+        };
+        {
+            let mut model = self.model.borrow_mut();
+            model.waiting = true;
+            model.upgrade_permit = Some(permit);
+        }
+        self.render();
+        let weak = Rc::downgrade(self);
+        let application = application.clone();
+        let task = glib::spawn_future_local(async move {
+            let result = completion.wait().await;
+            if let Some(panel) = weak.upgrade() {
+                if matches!(
+                    result,
+                    Ok(rqs_lib::service::client::controller::ActionResult::Completed)
+                ) {
+                    // Close admission before the exclusive permit can be dropped.
+                    panel.ingress.gate.close();
+                    panel.reconnect.set(true);
+                    application.quit();
+                } else {
+                    let mut model = panel.model.borrow_mut();
+                    model.waiting = false;
+                    model.upgrade_permit.take();
+                    drop(model);
+                    panel.render();
+                    panel.apply_presentation();
+                }
+            }
+        });
+        self.completion.replace(Some(task));
+    }
+
     pub fn reconnect_requested(&self) -> bool {
         self.reconnect.get()
     }
@@ -790,6 +888,7 @@ impl Panel {
         let allowed = {
             let model = self.model.borrow();
             !model.closing
+                && model.upgrade_permit.is_none()
                 && (!model.safety_active
                     || (model.safety.manual_allowed()
                         && (!model.automatic || model.safety.automatic_allowed())))
