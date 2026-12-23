@@ -137,6 +137,9 @@ impl Window {
             columns: panel.history_columns.clone(),
         })
     }
+    pub(super) fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
     pub(super) fn retranslate(&self) {
         self.window.set_title(Some(crate::i18n::label("History")));
         self.refresh.set_label(crate::i18n::label("Refresh"));

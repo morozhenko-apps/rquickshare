@@ -1,0 +1,35 @@
+#!/bin/sh
+# Publish the configured package generation; never access a user session.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+[ "${1:-}" = configure ] || exit 0
+root=${DPKG_ROOT:-/}
+case "$root" in /*) ;; *) exit 1 ;; esac
+cd "$root"
+manifest=usr/share/rquickshare-native/ready-v1.sha256
+state=var/lib/rquickshare-native
+ready=$state/ready-v1.sha256
+[ -f "$manifest" ] && [ ! -L "$manifest" ] || exit 1
+for worker in usr/bin/rquickshare usr/libexec/rquickshare-daemon; do
+    [ -f "$worker" ] && [ ! -L "$worker" ] && [ -x "$worker" ] || exit 1
+done
+version=$(sed -n '1s/^rquickshare-ready-v1 //p' "$manifest")
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$' || exit 1
+[ ! -L "$state" ] && [ ! -L "$ready" ] || exit 1
+mkdir -p -m 0755 -- "$state"
+[ "$(stat -c '%u:%a' "$state")" = "$(id -u):755" ] || exit 1
+temporary=$(mktemp "$state/.ready.XXXXXXXX")
+trap 'rm -f -- "$temporary"' EXIT
+trap 'exit 1' HUP INT TERM
+{
+    printf 'rquickshare-ready-v1 %s\n' "$version"
+    sha256sum -- usr/bin/rquickshare usr/libexec/rquickshare-daemon
+} > "$temporary"
+# Compare exact bytes against package-owned content; never trust a partial or
+# archive-controlled list of paths to determine which workers are ready.
+cmp -s -- "$manifest" "$temporary" || exit 1
+chmod 0644 "$temporary"
+mv -T -- "$temporary" "$ready"
+trap - EXIT HUP INT TERM

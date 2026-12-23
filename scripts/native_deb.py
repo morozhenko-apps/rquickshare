@@ -73,12 +73,40 @@ HISTORICAL_ASSET_SHA256 = {
 }
 
 
+READY_MANIFEST = "usr/share/rquickshare-native/ready-v1.sha256"
+READY_WORKERS = ("usr/bin/rquickshare", "usr/libexec/rquickshare-daemon")
+
+
+def publishes_readiness(version):
+    return not version.endswith(".debug") and tuple(map(int, version.split("-")[0].split("."))) >= (1, 0, 3)
+
+
+def readiness_manifest(version, hashes):
+    require(publishes_readiness(version), "Unexpected readiness version")
+    require(set(hashes) == set(READY_WORKERS), "Incomplete worker digests")
+    return (f"rquickshare-ready-v1 {version}\n" + "".join(f"{hashes[name]}  {name}\n" for name in READY_WORKERS)).encode("ascii")
+
+
+def write_readiness_manifest(stage, version):
+    if publishes_readiness(version):
+        hashes = {}
+        for name in READY_WORKERS:
+            with (stage / name).open("rb") as worker:
+                hashes[name] = hashlib.file_digest(worker, "sha256").hexdigest()
+        manifest = stage / READY_MANIFEST
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_bytes(readiness_manifest(version, hashes))
+        manifest.chmod(0o644)
+
+
 def control_scripts(version):
-    # The migration is deliberately absent from debug builds and all later
-    # packages. Keep exact bytes available for historical archive verification.
+    if not publishes_readiness(version):
+        return {}
+    postinst = (ASSETS / "postinst-ready").read_bytes()
+    # The migration is deliberately absent from debug builds and all later packages.
     if version == "1.0.3-1":
-        return {"postinst": (ASSETS / "postinst-1.0.3", 0o755)}
-    return {}
+        postinst += b"\n" + (ASSETS / "postinst-1.0.3").read_bytes().split(b"\n", 1)[1]
+    return {"postinst": (postinst, 0o755), "postrm": ((ASSETS / "postrm-ready").read_bytes(), 0o755)}
 
 
 class PackageAssetMismatch(ValueError):
@@ -251,7 +279,11 @@ def verify(package, smoke=True, *, historical=False):
     validate_metadata(fields)
     validate_assets()
     scripts = control_scripts(fields["Version"])
-    allowed_dirs = {"", "."} | {str(parent) for name in FILES for parent in Path(name).parents}
+    readiness = publishes_readiness(fields["Version"])
+    files = set(FILES) | ({READY_MANIFEST} if readiness else set())
+    allowed_dirs = {"", "."} | {str(parent) for name in files for parent in Path(name).parents}
+    worker_hashes = {}
+    manifest_bytes = None
     for control in [False, True]:
         process = subprocess.Popen(["dpkg-deb", "--ctrl-tarfile" if control else "--fsys-tarfile", str(package)], stdout=subprocess.PIPE)
         try:
@@ -271,8 +303,12 @@ def verify(package, smoke=True, *, historical=False):
                             require(entry.mode == 0o644, "Unexpected control mode")
                         else:
                             require(name in scripts and entry.mode == scripts[name][1], "Unexpected maintainer script/control asset")
-                            require(archive.extractfile(entry).read() == scripts[name][0].read_bytes(), "Maintainer script mismatch")
+                            require(archive.extractfile(entry).read() == scripts[name][0], "Maintainer script mismatch")
                     else:
+                        if name == READY_MANIFEST and readiness:
+                            require(entry.mode == 0o644 and entry.size <= 256, "Invalid readiness manifest metadata")
+                            manifest_bytes = archive.extractfile(entry).read()
+                            continue
                         require(name in FILES and entry.mode == FILES[name][1], f"Unexpected package file/mode: {name} ({entry.mode:o})")
                         source = FILES[name][0]
                         if source is not None:
@@ -282,12 +318,21 @@ def verify(package, smoke=True, *, historical=False):
                                 if expected is None or hashlib.sha256(payload).hexdigest() != expected:
                                     raise PackageAssetMismatch("Packaged asset mismatch")
                         else:
-                            validate_elf(archive.extractfile(entry).read(64), fields["Architecture"])
-            require(seen == ({"control", *scripts} if control else set(FILES)), "Incomplete package inventory")
+                            payload = archive.extractfile(entry)
+                            header = payload.read(64)
+                            validate_elf(header, fields["Architecture"])
+                            if readiness and name in READY_WORKERS:
+                                digest = hashlib.sha256(header)
+                                while chunk := payload.read(1024 * 1024):
+                                    digest.update(chunk)
+                                worker_hashes[name] = digest.hexdigest()
+            require(seen == ({"control", *scripts} if control else files), "Incomplete package inventory")
         finally:
             process.stdout.close()
             process.wait()
         require(process.returncode == 0, "Cannot read Debian archive")
+    if readiness:
+        require(manifest_bytes == readiness_manifest(fields["Version"], worker_hashes), "Readiness manifest mismatch")
     if smoke:
         require(fields["Architecture"] == run("dpkg", "--print-architecture"), "Cannot smoke foreign architecture")
         with tempfile.TemporaryDirectory(prefix="rqs-deb-verify-") as temporary:
@@ -337,6 +382,7 @@ def build(args):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
             target.chmod(mode)
+        write_readiness_manifest(stage, version)
         (work / "debian").mkdir(exist_ok=True)
         (work / "debian/control").write_text("Source: rquickshare-native\n\nPackage: rquickshare-native\nArchitecture: any\nDescription: Native nearby sharing\n")
         control = stage / "DEBIAN"
@@ -353,7 +399,7 @@ def build(args):
         (control / "control").write_text(f"Package: rquickshare-native\nVersion: {version}\nArchitecture: {architecture}\nConflicts: rquickshare\nReplaces: rquickshare\nMaintainer: rQuickShare contributors <noreply@github.com>\nSection: net\nPriority: optional\nDepends: {depends}\nRecommends: xdg-desktop-portal-kde\nDescription: rQuickShare Native nearby file and text sharing\n GTK4 tray client and independently owned transfer daemon.\n")
         (control / "control").chmod(0o644)
         for name, (source, mode) in control_scripts(version).items():
-            shutil.copyfile(source, control / name)
+            (control / name).write_bytes(source)
             (control / name).chmod(mode)
         for directory in [stage, *[path for path in stage.rglob("*") if path.is_dir()]]:
             directory.chmod(0o755)

@@ -1022,6 +1022,8 @@ pub mod bus;
 pub mod native_settings;
 pub mod process;
 pub mod settings_service;
+#[cfg(target_os = "linux")]
+pub mod upgrade_ready;
 pub mod visibility_service;
 
 pub mod batch;

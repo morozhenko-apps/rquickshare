@@ -261,19 +261,20 @@ class NativeDebTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.read_bytes() if source else Path("/bin/true").read_bytes())
             target.chmod(mode)
+        package.write_readiness_manifest(root, version)
         control = root / "DEBIAN"
         control.mkdir()
         (control / "control").write_text("\n".join(f"{key}: {value}" for key, value in (fields(version) | {"Architecture": package.run("dpkg", "--print-architecture")}).items()) + "\nMaintainer: Test <noreply@github.com>\nDescription: Test-only offline fixture\n")
         (control / "control").chmod(0o644)
         for name, (source, mode) in package.control_scripts(version).items():
-            (control / name).write_bytes(source.read_bytes())
+            (control / name).write_bytes(source)
             (control / name).chmod(mode)
         for staged_directory in [root, *[path for path in root.rglob("*") if path.is_dir()]]:
             staged_directory.chmod(0o755)
         if mutation:
             mutation(root)
         artifact = directory / "fixture.deb"
-        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), str(artifact)], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "--build", str(root), str(artifact)], check=True, stdout=subprocess.DEVNULL, timeout=30)
         artifact.with_suffix(".deb.sha256").write_text(package.checksum(artifact))
         return artifact
 
@@ -305,7 +306,9 @@ class NativeDebTests(unittest.TestCase):
             with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
                 artifact = self.create(Path(temporary), version=version)
                 self.assertEqual(package.verify(artifact, smoke=False)["Version"], version)
-                self.assertEqual(bool(package.control_scripts(version)), version == "1.0.3-1")
+                self.assertEqual(bool(package.control_scripts(version)), package.publishes_readiness(version))
+                if package.publishes_readiness(version):
+                    self.assertEqual(b"loginctl" in package.control_scripts(version)["postinst"][0], version == "1.0.3-1")
         for mutation in (
             lambda root: (root / "DEBIAN/postinst").unlink(),
             lambda root: (root / "DEBIAN/postinst").write_text("#!/bin/sh\nexit 0\n"),
@@ -335,6 +338,19 @@ class NativeDebTests(unittest.TestCase):
             tampered.with_suffix(".deb.sha256").write_text(package.checksum(tampered))
             with self.assertRaisesRegex(ValueError, "Unexpected maintainer script/control asset"):
                 package.verify(tampered, smoke=False)
+
+    def test_given_readiness_manifest_when_worker_or_manifest_tampered_then_archive_is_rejected(self):
+        for mutation in (
+            lambda root: (root / package.READY_MANIFEST).unlink(),
+            lambda root: (root / package.READY_MANIFEST).write_text("untrusted\n"),
+            lambda root: (root / package.READY_MANIFEST).write_bytes((root / package.READY_MANIFEST).read_bytes().replace(b"1.0.4-1", b"1.0.3-1")),
+            lambda root: (root / "usr/bin/rquickshare").write_bytes((root / "usr/bin/rquickshare").read_bytes() + b"changed"),
+            lambda root: (root / "DEBIAN/postrm").unlink(),
+        ):
+            with tempfile.TemporaryDirectory() as temporary:
+                artifact = self.create(Path(temporary), mutation, "1.0.4-1")
+                with self.assertRaises(ValueError):
+                    package.verify(artifact, smoke=False)
 
     def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
         historical_versions = ("1.0.0-1", "1.0.1-1")

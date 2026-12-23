@@ -160,6 +160,7 @@ async fn recovery_restart_scenario(replaced: bool) {
             legacy.clone(),
             address,
             end,
+            None,
             move || replaced,
         ));
         let first = owners.next().await.unwrap().unwrap();

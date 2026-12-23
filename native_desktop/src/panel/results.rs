@@ -70,6 +70,9 @@ impl Results {
             }
         }
     }
+    pub(super) fn has_unreviewed_work(&self) -> bool {
+        !self.pending.is_empty() || self.has_visible()
+    }
     pub(super) fn has_visible(&self) -> bool {
         !self.visible.is_empty()
     }

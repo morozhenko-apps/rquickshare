@@ -10,6 +10,7 @@ impl Panel {
     fn tray_projection(&self) -> Projection {
         let model = self.model.borrow();
         let safe = !model.closing
+            && model.upgrade_permit.is_none()
             && !model.preview
             && ((!self.layer && !model.safety_active) || model.safety.manual_allowed());
         let mut enabled = 0;
@@ -18,6 +19,7 @@ impl Panel {
             let cleanup = action == Action::Quit
                 || (action == Action::Open && !model.preview && self.window.is_visible());
             let allowed = !model.closing
+                && model.upgrade_permit.is_none()
                 && (cleanup || safe)
                 && action.name().is_none_or(|name| {
                     self.actions
@@ -74,6 +76,9 @@ impl Panel {
         }
     }
     pub fn activate_at(self: &Rc<Self>, point: (i32, i32)) -> bool {
+        if self.model.borrow().upgrade_permit.is_some() {
+            return true;
+        }
         if self.model.borrow().closing {
             return false;
         }
