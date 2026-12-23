@@ -43,12 +43,13 @@ class FrozenAptTests(unittest.TestCase):
     def tearDownClass(cls):
         fixtures.NativeAptTests.tearDownClass.__func__(cls)
 
-    def prior_store(self):
+    def prior_store(self, legacy=False):
         store = Store()
         objects, active = r2.publication(self.signed, self.keyring, self.fingerprint, now=self.now)
         for item in objects + [active]:
             store.assign(item.key, item.source.read_bytes())
-        manifest = r2.latest_manifest(self.signed, self.keyring, self.fingerprint, "a" * 40, self.now)
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        manifest = r2.manifest_from_state(self.signed, state, "a" * 40, schema=1 if legacy else 2)
         store.assign("latest.json", json.dumps(manifest, indent=2, sort_keys=True).encode() + b"\n")
         return store
 
@@ -75,6 +76,19 @@ class FrozenAptTests(unittest.TestCase):
                                   51, receipt, previous, self.now,
                                   public_verify=public or (lambda item: public_proof(store, item)),
                                   frozen_latest=baseline)
+
+    def test_forward_release_from_legacy_pointer_freezes_and_migrates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self.prior_store(legacy=True)
+            snapshot, sha = self.snapshot(root, store)
+            candidate, previous, baseline = self.recover(root, store, snapshot, sha)
+            result = self.publish(store, candidate, previous, baseline, root/"accepted.json")
+            self.assertEqual(json.loads(store.objects["latest.json"][0])["schema"], 2)
+            self.assertEqual(result["version"], "1.0.1")
+            before = len(store.events)
+            self.publish(store, candidate, previous, baseline, root/"retry.json")
+            self.assertFalse(any(event[0]=="put" for event in store.events[before:]))
 
     def test_partial_index_delivery_and_accepted_retry_preserve_all_signed_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:

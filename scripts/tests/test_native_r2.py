@@ -327,10 +327,10 @@ class NativeR2Tests(unittest.TestCase):
         manifest = r2.latest_manifest(self.signed, self.keyring, self.fingerprint, "a" * 40, self.now)
         self.assertEqual((manifest["product"], manifest["version"], manifest["revision"], manifest["tag"]),
                          ("rQuickShare", "1.0.0", 1, "native/v1.0.0"))
-        item = manifest["files"]["linux"]["deb"]
-        self.assertEqual(item, {"url": r2.BASE + "linux/rquickshare-native_1.0.0-1_amd64.deb",
-                                "sha256": apt.digest(self.package), "size": self.package.stat().st_size})
-        self.assertEqual(set(manifest["files"]), {"linux"})
+        self.assertEqual(manifest["schema"], 2)
+        self.assertEqual(manifest["files"], [{"platform": "linux", "arch": "x64", "flavor": "desktop", "format": "deb",
+                          "url": r2.BASE + "linux/rquickshare-native_1.0.0-1_amd64.deb",
+                          "sha256": apt.digest(self.package), "size": self.package.stat().st_size}])
         for commit in [None, 1, "", "A" * 40, "a" * 39, "a" * 41, "a" * 40 + "\n"]:
             with self.subTest(commit=commit), self.assertRaises(ValueError):
                 r2.latest_manifest(self.signed, self.keyring, self.fingerprint, commit, self.now)
@@ -420,6 +420,78 @@ class NativeR2Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a" * 40,
                                    51, receipt, now=self.now, public_verify=public)
+
+    def test_signed_index_refresh_preserves_exact_legacy_pointer(self):
+        store = Store()
+        objects, active = r2.publication(self.signed, self.keyring, self.fingerprint, now=self.now)
+        for item in objects + [active]:
+            store.assign(item.key, item.source.read_bytes())
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        legacy = r2.manifest_from_state(self.signed, state, "a"*40, schema=1)
+        data = json.dumps(legacy).encode()  # Original layout is kept byte-for-byte.
+        store.assign("latest.json", data)
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = Path(temporary)/"refresh.json"
+            r2.publish_release(self.next_signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                               receipt, previous=self.signed, now=self.now+timedelta(seconds=1),
+                               public_verify=lambda item: public_proof(store,item))
+            self.assertEqual(store.objects["latest.json"][0], data)
+            self.assertNotIn("latest.json", [event[1] for event in store.events if event[0]=="put"])
+            self.assertEqual(json.loads(receipt.read_text())["latest"]["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_historical_arm_only_index_refresh_keeps_legacy_pointer_without_admitting_new_v2(self):
+        # Synthetic ELF headers only; no claim of a native ARM executable.
+        def arm_fixture(tree):
+            control = tree / "DEBIAN/control"
+            control.write_text(control.read_text().replace("Architecture: amd64\n", "Architecture: arm64\n"))
+            for name, (source, _) in fixtures.deb_test.package.FILES.items():
+                if source is not None:
+                    continue
+                path = tree / name
+                data = bytearray(path.read_bytes())
+                data[18:20] = (183).to_bytes(2, "little")
+                path.write_bytes(data)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture = root / "arm"
+            fixture.mkdir()
+            arm = fixtures.deb_test.NativeDebTests().create(fixture, arm_fixture)
+            unsigned, prior = root/"unsigned", root/"prior"
+            apt.prepare([arm], unsigned, self.now)
+            apt.sign(unsigned, prior, self.home, self.keyring, self.fingerprint, self.now)
+            later = self.now + timedelta(seconds=1)
+            next_unsigned, refreshed = root/"next-unsigned", root/"refreshed"
+            apt.prepare([arm], next_unsigned, later)
+            apt.sign(next_unsigned, refreshed, self.home, self.keyring, self.fingerprint, later, prior)
+            state = apt.verify(prior, self.keyring, self.fingerprint, self.now)
+            legacy = r2.manifest_from_state(prior, state, "a"*40, schema=1)
+            self.assertEqual(set(legacy["files"]["linux"]), {"deb_arm64"})
+            with self.assertRaises(ValueError):
+                r2.manifest_from_state(prior, state, "a"*40)  # No ARM-only forward release admission.
+            store = Store()
+            objects, active = r2.publication(prior, self.keyring, self.fingerprint, now=self.now)
+            for item in objects+[active]:
+                store.assign(item.key,item.source.read_bytes())
+            data = json.dumps(legacy).encode()
+            store.assign("latest.json",data)
+            result = r2.publish_release(refreshed,self.keyring,self.fingerprint,store,"a"*40,51,root/"receipt.json",
+                                        previous=prior,now=later,public_verify=lambda item: public_proof(store,item))
+            self.assertEqual(store.objects["latest.json"][0],data)
+            self.assertNotIn("latest.json",[event[1] for event in store.events if event[0]=="put"])
+            self.assertEqual(result["latest"]["sha256"],hashlib.sha256(data).hexdigest())
+
+    def test_same_version_legacy_pointer_without_refresh_cannot_be_migrated(self):
+        store = Store()
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        legacy = r2.manifest_from_state(self.signed, state, "a"*40, schema=1)
+        data = json.dumps(legacy).encode()
+        store.assign("latest.json", data)
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(r2.Conflict):
+                r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                                   Path(temporary)/"receipt.json", now=self.now, public_verify=lambda item: public_proof(store,item))
+        self.assertEqual(store.objects["latest.json"][0], data)
+        self.assertFalse(any(event[0]=="put" for event in store.events))
 
     def test_given_public_failure_when_any_publication_phase_is_unverified_then_no_cleanup_receipt_exists(self):
         for phase in [".deb", "linux/Packages", r2.ACTIVE, "latest.json"]:

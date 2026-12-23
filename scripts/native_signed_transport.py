@@ -12,7 +12,6 @@ import sys
 import native_apt as apt
 import native_ci_archive as archive
 import native_r2 as r2
-import native_release_tag as tags
 import native_release_transport as transport
 
 LIMITS = {"Release": 16384, "InRelease": 32768, "Packages": apt.MAX_INDEX,
@@ -53,22 +52,10 @@ def check_previous_latest(remote, previous, keyring, fingerprint):
         return None
     identity = observed_identity(remote)
     apt.require(identity is not None, "Previous latest manifest missing")
-    row = json.loads(remote.data, object_pairs_hook=transport.unique_object)
+    row = r2.parse_latest(remote.data)
     state = apt.verify_previous(previous, keyring, fingerprint)
-    version, revision = state["version"].rsplit("-", 1)
-    apt.require(isinstance(row, dict) and transport.COMMIT.fullmatch(row.get("commit", "")),
-                "Invalid previous source identity")
-    files = {}
-    for arch in sorted(state["packages"]):
-        name = f"rquickshare-native_{state['version']}_{arch}.deb"
-        item = r2.object_for("linux/" + name, previous / "linux" / name)
-        files["deb" if arch == "amd64" else "deb_arm64"] = {
-            "url": r2.BASE + item.key, "sha256": item.sha256, "size": item.size}
-    expected = {"schema": 1, "product": "rQuickShare", "version": version,
-                "revision": int(revision), "tag": tags.tag_from_version(version),
-                "commit": row["commit"], "files": {"linux": files}}
-    apt.require(row == expected and type(row["revision"]) is int,
-                "Previous latest manifest conflicts with authenticated archive")
+    expected = r2.manifest_from_state(previous, state, row["commit"], schema=row["schema"])
+    apt.require(row == expected, "Previous latest manifest conflicts with authenticated archive")
     return identity
 
 
