@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from datetime import timedelta
 import hashlib
 import http.server
@@ -253,7 +254,7 @@ class NativeR2Tests(unittest.TestCase):
     def test_given_canonical_request_when_approval_or_input_differs_then_signer_rejects_before_signing_and_matching_subkey_output_verifies(self):
         # Arrange / Act / Assert: ephemeral external signer uses a real signing subkey.
         commit = "a" * 40
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as cleanup:
             root = Path(temporary)
             request = root / "request"
             approved = signer.prepare(self.next_unsigned, self.keyring, self.fingerprint, commit, request, self.signed,
@@ -271,19 +272,36 @@ class NativeR2Tests(unittest.TestCase):
                     signer.sign(self.next_unsigned, self.keyring, fingerprint, source_commit, request / "request.json", digest,
                                 root / "nonexistent-signer", output, previous, self.now + timedelta(seconds=1))
                 self.assertFalse(output.exists())
-            apt.run("gpg", "--no-options", "--homedir", str(self.home), "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+            # Import only the ephemeral fixture key into a per-test signer.
+            # Adding a subkey to the class home would change later signatures
+            # while the original class keyring still contains only the primary.
+            home = root / "signer-home"
+            home.mkdir(mode=0o700)
+            cleanup.callback(subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=True)
+            secret = subprocess.run(
+                ["gpg", "--no-options", "--homedir", str(self.home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--export-secret-keys", self.fingerprint],
+                check=True, capture_output=True).stdout
+            subprocess.run(["gpg", "--no-options", "--homedir", str(home), "--batch", "--import"],
+                           input=secret, check=True, capture_output=True)
+            apt.run("gpg", "--no-options", "--homedir", str(home), "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
                     "--quick-add-key", self.fingerprint, "ed25519", "sign", "0")
             public = root / "with-subkey.gpg"
             with public.open("wb") as stream:
-                subprocess.run(["gpg", "--no-options", "--homedir", str(self.home), "--batch", "--export", self.fingerprint], stdout=stream, check=True)
+                subprocess.run(["gpg", "--no-options", "--homedir", str(home), "--batch", "--export", self.fingerprint], stdout=stream, check=True)
             output = root / "signed"
             self.assertEqual(signer.sign(self.next_unsigned, public, self.fingerprint, commit, request / "request.json", approved,
-                                       self.home, output, self.signed, self.now + timedelta(seconds=1)), approved)
+                                       home, output, self.signed, self.now + timedelta(seconds=1)), approved)
             apt.verify(output, public, self.fingerprint, self.now + timedelta(seconds=1), self.signed)
             status = apt.run("gpgv", "--homedir", str(root), "--keyring", str(public), "--status-fd", "1", str(output / r2.ACTIVE))
             signature = next(line.split() for line in status.splitlines() if line.startswith("[GNUPG:] VALIDSIG "))
             self.assertNotEqual(signature[2], self.fingerprint)
             self.assertEqual(signature[-1], self.fingerprint)
+            original = subprocess.run(
+                ["gpg", "--no-options", "--homedir", str(self.home), "--batch",
+                 "--export-options", "export-minimal", "--export", self.fingerprint],
+                check=True, capture_output=True).stdout
+            self.assertEqual(original, self.keyring.read_bytes())
             for value in ["", "a" * 39, "A" * 40, commit + "\n"]:
                 with self.assertRaises(ValueError):
                     signer.request(self.unsigned, self.keyring, self.fingerprint, value, now=self.now)
