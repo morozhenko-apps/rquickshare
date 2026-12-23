@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 from datetime import timedelta
 import hashlib
 import http.server
@@ -253,7 +254,7 @@ class NativeR2Tests(unittest.TestCase):
     def test_given_canonical_request_when_approval_or_input_differs_then_signer_rejects_before_signing_and_matching_subkey_output_verifies(self):
         # Arrange / Act / Assert: ephemeral external signer uses a real signing subkey.
         commit = "a" * 40
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as cleanup:
             root = Path(temporary)
             request = root / "request"
             approved = signer.prepare(self.next_unsigned, self.keyring, self.fingerprint, commit, request, self.signed,
@@ -271,19 +272,36 @@ class NativeR2Tests(unittest.TestCase):
                     signer.sign(self.next_unsigned, self.keyring, fingerprint, source_commit, request / "request.json", digest,
                                 root / "nonexistent-signer", output, previous, self.now + timedelta(seconds=1))
                 self.assertFalse(output.exists())
-            apt.run("gpg", "--no-options", "--homedir", str(self.home), "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+            # Import only the ephemeral fixture key into a per-test signer.
+            # Adding a subkey to the class home would change later signatures
+            # while the original class keyring still contains only the primary.
+            home = root / "signer-home"
+            home.mkdir(mode=0o700)
+            cleanup.callback(subprocess.run, ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=True)
+            secret = subprocess.run(
+                ["gpg", "--no-options", "--homedir", str(self.home), "--batch", "--pinentry-mode", "loopback",
+                 "--passphrase", "", "--export-secret-keys", self.fingerprint],
+                check=True, capture_output=True).stdout
+            subprocess.run(["gpg", "--no-options", "--homedir", str(home), "--batch", "--import"],
+                           input=secret, check=True, capture_output=True)
+            apt.run("gpg", "--no-options", "--homedir", str(home), "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
                     "--quick-add-key", self.fingerprint, "ed25519", "sign", "0")
             public = root / "with-subkey.gpg"
             with public.open("wb") as stream:
-                subprocess.run(["gpg", "--no-options", "--homedir", str(self.home), "--batch", "--export", self.fingerprint], stdout=stream, check=True)
+                subprocess.run(["gpg", "--no-options", "--homedir", str(home), "--batch", "--export", self.fingerprint], stdout=stream, check=True)
             output = root / "signed"
             self.assertEqual(signer.sign(self.next_unsigned, public, self.fingerprint, commit, request / "request.json", approved,
-                                       self.home, output, self.signed, self.now + timedelta(seconds=1)), approved)
+                                       home, output, self.signed, self.now + timedelta(seconds=1)), approved)
             apt.verify(output, public, self.fingerprint, self.now + timedelta(seconds=1), self.signed)
             status = apt.run("gpgv", "--homedir", str(root), "--keyring", str(public), "--status-fd", "1", str(output / r2.ACTIVE))
             signature = next(line.split() for line in status.splitlines() if line.startswith("[GNUPG:] VALIDSIG "))
             self.assertNotEqual(signature[2], self.fingerprint)
             self.assertEqual(signature[-1], self.fingerprint)
+            original = subprocess.run(
+                ["gpg", "--no-options", "--homedir", str(self.home), "--batch",
+                 "--export-options", "export-minimal", "--export", self.fingerprint],
+                check=True, capture_output=True).stdout
+            self.assertEqual(original, self.keyring.read_bytes())
             for value in ["", "a" * 39, "A" * 40, commit + "\n"]:
                 with self.assertRaises(ValueError):
                     signer.request(self.unsigned, self.keyring, self.fingerprint, value, now=self.now)
@@ -327,10 +345,10 @@ class NativeR2Tests(unittest.TestCase):
         manifest = r2.latest_manifest(self.signed, self.keyring, self.fingerprint, "a" * 40, self.now)
         self.assertEqual((manifest["product"], manifest["version"], manifest["revision"], manifest["tag"]),
                          ("rQuickShare", "1.0.0", 1, "native/v1.0.0"))
-        item = manifest["files"]["linux"]["deb"]
-        self.assertEqual(item, {"url": r2.BASE + "linux/rquickshare-native_1.0.0-1_amd64.deb",
-                                "sha256": apt.digest(self.package), "size": self.package.stat().st_size})
-        self.assertEqual(set(manifest["files"]), {"linux"})
+        self.assertEqual(manifest["schema"], 2)
+        self.assertEqual(manifest["files"], [{"platform": "linux", "arch": "x64", "flavor": "desktop", "format": "deb",
+                          "url": r2.BASE + "linux/rquickshare-native_1.0.0-1_amd64.deb",
+                          "sha256": apt.digest(self.package), "size": self.package.stat().st_size}])
         for commit in [None, 1, "", "A" * 40, "a" * 39, "a" * 41, "a" * 40 + "\n"]:
             with self.subTest(commit=commit), self.assertRaises(ValueError):
                 r2.latest_manifest(self.signed, self.keyring, self.fingerprint, commit, self.now)
@@ -420,6 +438,78 @@ class NativeR2Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a" * 40,
                                    51, receipt, now=self.now, public_verify=public)
+
+    def test_signed_index_refresh_preserves_exact_legacy_pointer(self):
+        store = Store()
+        objects, active = r2.publication(self.signed, self.keyring, self.fingerprint, now=self.now)
+        for item in objects + [active]:
+            store.assign(item.key, item.source.read_bytes())
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        legacy = r2.manifest_from_state(self.signed, state, "a"*40, schema=1)
+        data = json.dumps(legacy).encode()  # Original layout is kept byte-for-byte.
+        store.assign("latest.json", data)
+        with tempfile.TemporaryDirectory() as temporary:
+            receipt = Path(temporary)/"refresh.json"
+            r2.publish_release(self.next_signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                               receipt, previous=self.signed, now=self.now+timedelta(seconds=1),
+                               public_verify=lambda item: public_proof(store,item))
+            self.assertEqual(store.objects["latest.json"][0], data)
+            self.assertNotIn("latest.json", [event[1] for event in store.events if event[0]=="put"])
+            self.assertEqual(json.loads(receipt.read_text())["latest"]["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_historical_arm_only_index_refresh_keeps_legacy_pointer_without_admitting_new_v2(self):
+        # Synthetic ELF headers only; no claim of a native ARM executable.
+        def arm_fixture(tree):
+            control = tree / "DEBIAN/control"
+            control.write_text(control.read_text().replace("Architecture: amd64\n", "Architecture: arm64\n"))
+            for name, (source, _) in fixtures.deb_test.package.FILES.items():
+                if source is not None:
+                    continue
+                path = tree / name
+                data = bytearray(path.read_bytes())
+                data[18:20] = (183).to_bytes(2, "little")
+                path.write_bytes(data)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fixture = root / "arm"
+            fixture.mkdir()
+            arm = fixtures.deb_test.NativeDebTests().create(fixture, arm_fixture)
+            unsigned, prior = root/"unsigned", root/"prior"
+            apt.prepare([arm], unsigned, self.now)
+            apt.sign(unsigned, prior, self.home, self.keyring, self.fingerprint, self.now)
+            later = self.now + timedelta(seconds=1)
+            next_unsigned, refreshed = root/"next-unsigned", root/"refreshed"
+            apt.prepare([arm], next_unsigned, later)
+            apt.sign(next_unsigned, refreshed, self.home, self.keyring, self.fingerprint, later, prior)
+            state = apt.verify(prior, self.keyring, self.fingerprint, self.now)
+            legacy = r2.manifest_from_state(prior, state, "a"*40, schema=1)
+            self.assertEqual(set(legacy["files"]["linux"]), {"deb_arm64"})
+            with self.assertRaises(ValueError):
+                r2.manifest_from_state(prior, state, "a"*40)  # No ARM-only forward release admission.
+            store = Store()
+            objects, active = r2.publication(prior, self.keyring, self.fingerprint, now=self.now)
+            for item in objects+[active]:
+                store.assign(item.key,item.source.read_bytes())
+            data = json.dumps(legacy).encode()
+            store.assign("latest.json",data)
+            result = r2.publish_release(refreshed,self.keyring,self.fingerprint,store,"a"*40,51,root/"receipt.json",
+                                        previous=prior,now=later,public_verify=lambda item: public_proof(store,item))
+            self.assertEqual(store.objects["latest.json"][0],data)
+            self.assertNotIn("latest.json",[event[1] for event in store.events if event[0]=="put"])
+            self.assertEqual(result["latest"]["sha256"],hashlib.sha256(data).hexdigest())
+
+    def test_same_version_legacy_pointer_without_refresh_cannot_be_migrated(self):
+        store = Store()
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        legacy = r2.manifest_from_state(self.signed, state, "a"*40, schema=1)
+        data = json.dumps(legacy).encode()
+        store.assign("latest.json", data)
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaises(r2.Conflict):
+                r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                                   Path(temporary)/"receipt.json", now=self.now, public_verify=lambda item: public_proof(store,item))
+        self.assertEqual(store.objects["latest.json"][0], data)
+        self.assertFalse(any(event[0]=="put" for event in store.events))
 
     def test_given_public_failure_when_any_publication_phase_is_unverified_then_no_cleanup_receipt_exists(self):
         for phase in [".deb", "linux/Packages", r2.ACTIVE, "latest.json"]:

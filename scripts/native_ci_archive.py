@@ -2,7 +2,6 @@
 """Recover the current signed flat APT channel; never keep remote snapshots."""
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import sys
@@ -94,9 +93,7 @@ def current_tag(store, *, active=None):
         return None
     current = store.inspect("latest.json", 32768, retain=True)
     apt.require(current is not None and current.data is not None, "Published manifest is missing")
-    manifest = json.loads(current.data)
-    apt.require(isinstance(manifest, dict) and manifest.get("schema") == 1 and manifest.get("product") == "rQuickShare",
-                "Unexpected published manifest")
+    manifest = r2.parse_latest(current.data)
     version = manifest.get("version")
     apt.require(isinstance(version, str), "Missing published version")
     tag = release_tag.tag_from_version(version)

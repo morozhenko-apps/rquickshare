@@ -13,6 +13,7 @@ import tempfile
 import urllib.request
 
 import native_apt as apt
+from public_release_manifest import parse as parse_public_manifest, unique_pairs, version_parts
 
 BUCKET = "app-dist"
 PREFIX = "dist/rQuickShare/"
@@ -227,26 +228,75 @@ def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, publ
     return active.sha256
 
 
-def latest_manifest(snapshot, keyring, fingerprint, commit, now=None):
+def manifest_from_state(snapshot, state, commit, *, schema=2):
     apt.require(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}", commit), "Expected exact source commit")
-    state = apt.verify(snapshot, keyring, fingerprint, now)
     version, revision = state["version"].rsplit("-", 1)
     import native_release_tag
     tag = native_release_tag.tag_from_version(version)
-    files = {}
+    files = []
+    legacy = {}
     for arch in sorted(state["packages"]):
         item = object_for(f"linux/rquickshare-native_{state['version']}_{arch}.deb",
                           snapshot / f"linux/rquickshare-native_{state['version']}_{arch}.deb")
-        files["deb" if arch == "amd64" else "deb_arm64"] = {"url": BASE + item.key, "sha256": item.sha256, "size": item.size}
-    return {"schema": 1, "product": "rQuickShare", "version": version, "revision": int(revision),
-            "tag": tag, "commit": commit, "files": {"linux": files}}
+        identity = {"url": BASE + item.key, "sha256": item.sha256, "size": item.size}
+        files.append({"platform": "linux", "arch": "x64" if arch == "amd64" else "arm64",
+                      "flavor": "desktop", "format": "deb", **identity})
+        legacy["deb" if arch == "amd64" else "deb_arm64"] = identity
+    value = {"schema": schema, "product": "rQuickShare", "version": version,
+             "revision": int(revision), "tag": tag, "commit": commit}
+    if schema == 1:
+        return value | {"files": {"linux": legacy}}
+    apt.require(schema == 2, "Unsupported latest manifest schema")
+    value |= {"published_at": None, "release_notes": None, "files": files}
+    parse_public_manifest((json.dumps(value, indent=2, sort_keys=True) + "\n").encode(), "rQuickShare")
+    return value
+
+
+def latest_manifest(snapshot, keyring, fingerprint, commit, now=None):
+    return manifest_from_state(snapshot, apt.verify(snapshot, keyring, fingerprint, now), commit)
+
+
+def admit_latest_manifest(snapshot, keyring, fingerprint, commit, previous=None, now=None):
+    state = apt.verify(snapshot, keyring, fingerprint, now)
+    refresh = previous is not None and apt.verify_previous(previous, keyring, fingerprint)["version"] == state["version"]
+    # A same-version refresh may have an authenticated historical ARM-only
+    # channel. Do not require admission as a new v2 release to renew its index.
+    # The existing pointer's actual schema and exact identity are checked below.
+    return state, manifest_from_state(snapshot, state, commit, schema=1 if refresh else 2), refresh
+
+
+def parse_latest(data):
+    apt.require(isinstance(data, bytes) and 0 < len(data) <= 32768, "Invalid latest manifest size")
+    row = json.loads(data, object_pairs_hook=unique_pairs)
+    apt.require(isinstance(row, dict), "Invalid latest manifest")
+    if row.get("schema") == 2:
+        return parse_public_manifest(data, "rQuickShare")
+    apt.require(set(row) == {"schema", "product", "version", "revision", "tag", "commit", "files"}
+                and type(row["schema"]) is int and row["schema"] == 1 and row["product"] == "rQuickShare"
+                and isinstance(row["commit"], str) and re.fullmatch(r"[a-f0-9]{40}", row["commit"]),
+                "Invalid previous latest manifest identity")
+    version_parts(row["version"])
+    apt.require(row["tag"] == "native/v" + row["version"] and type(row["revision"]) is int
+                and 0 < row["revision"] <= 2147483647, "Invalid previous latest manifest version")
+    files = row["files"]
+    apt.require(isinstance(files, dict) and set(files) == {"linux"} and isinstance(files["linux"], dict)
+                and set(files["linux"]) in ({"deb"}, {"deb_arm64"}, {"deb", "deb_arm64"}),
+                "Invalid previous latest manifest packages")
+    for kind, descriptor in files["linux"].items():
+        arch = "amd64" if kind == "deb" else "arm64"
+        expected = BASE + f"linux/rquickshare-native_{row['version']}-{row['revision']}_{arch}.deb"
+        apt.require(isinstance(descriptor, dict) and set(descriptor) == {"url", "sha256", "size"}
+                    and descriptor["url"] == expected and isinstance(descriptor["sha256"], str)
+                    and re.fullmatch(r"[a-f0-9]{64}", descriptor["sha256"]) and type(descriptor["size"]) is int
+                    and 0 < descriptor["size"] <= apt.MAX_PACKAGE, "Invalid previous package descriptor")
+    return row
 
 
 def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, receipt,
                     previous=None, now=None, public_verify=public_readback, *, frozen_latest=UNFROZEN):
     apt.require(type(run_id) is int and run_id > 0, "Expected positive release run")
     apt.require(not receipt.exists(), "Publication receipt already exists")
-    manifest = latest_manifest(snapshot, keyring, fingerprint, commit, now)
+    state, manifest, refresh = admit_latest_manifest(snapshot, keyring, fingerprint, commit, previous, now)
     proofs = {}
     def verify_public(item):
         proofs[item.key] = public_verify(item)
@@ -256,9 +306,33 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
         path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         item = object_for("latest.json", path, mutable=True)
         frozen = frozen_latest is not UNFROZEN
-        observed = None
+        observed = store.inspect(item.key, 32768, retain=True)
+        if refresh:
+            # Index renewal is not a new native release. Preserve the exact existing
+            # pointer bytes, even if it is still the accepted schema 1 document.
+            if frozen or observed is None or observed.data is None:
+                raise Conflict("Refresh requires an existing accepted latest manifest")
+            try:
+                prior = parse_latest(observed.data)
+                expected = manifest_from_state(snapshot, state, commit, schema=prior["schema"])
+            except (ValueError, TypeError) as error:
+                raise Conflict("Invalid accepted refresh pointer") from error
+            if prior != expected:
+                raise Conflict("Refresh latest manifest differs from signed package identity")
+            path.write_bytes(observed.data)
+            item = object_for("latest.json", path, mutable=True)
+            if not matches(observed, item):
+                raise Conflict("Refresh latest manifest observation differs")
+        elif observed is not None and not matches(observed, item):
+            try:
+                prior = parse_latest(observed.data)
+            except (ValueError, TypeError) as error:
+                raise Conflict("Invalid previous latest manifest") from error
+            old = (version_parts(prior["version"]), prior["revision"])
+            new = (version_parts(manifest["version"]), manifest["revision"])
+            if old >= new:
+                raise Conflict("Refusing nonadvancing latest manifest replacement")
         if frozen:
-            observed = store.inspect(item.key, 32768)
             active = store.inspect(ACTIVE, 32768, retain=True)
             candidate = object_for(ACTIVE, snapshot / ACTIVE, mutable=True)
             if not identity_matches(observed, frozen_latest) and not (matches(observed, item) and matches(active, candidate)):
@@ -269,9 +343,14 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
             if not matches(store.inspect(ACTIVE, 32768, retain=True), candidate):
                 raise Conflict("Active authority changed before latest delivery")
             put_observed(store, item, observed)
+        elif refresh:
+            if not matches(store.inspect(item.key, 32768), item):
+                raise Conflict("Refresh latest manifest changed during index delivery")
         else:
-            ensure_mutable(store, item)
+            put_observed(store, item, observed)
         latest = public_verify(item)
+        if refresh and not matches(store.inspect(item.key, 32768), item):
+            raise Conflict("Refresh latest manifest changed before acknowledgement")
         if frozen and (not matches(store.inspect(ACTIVE, 32768, retain=True), candidate) or
                        not matches(store.inspect(item.key, 32768), item)):
             raise Conflict("Published authority changed before acknowledgement")
@@ -392,7 +471,7 @@ def main():
             apt.require(args.account_id is not None, "Explicit account identity is required")
             apt.require(args.commit is not None and args.run_id is not None and args.receipt is not None,
                         "Publication requires source provenance and a receipt destination")
-            latest_manifest(args.repository, args.keyring, args.fingerprint, args.commit)
+            admit_latest_manifest(args.repository, args.keyring, args.fingerprint, args.commit, args.previous)
             store = connect(args.account_id)
             publish_release(args.repository, args.keyring, args.fingerprint, store, args.commit,
                             args.run_id, args.receipt, args.previous)

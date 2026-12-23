@@ -70,9 +70,10 @@ class NativeCIArchiveTests(unittest.TestCase):
     def tearDownClass(cls):
         fixtures.NativeAptTests.tearDownClass.__func__(cls)
 
-    def channel(self):
+    def channel(self, legacy=False):
         objects, active = r2.publication(self.signed, self.keyring, self.fingerprint, now=self.now)
-        manifest = r2.latest_manifest(self.signed, self.keyring, self.fingerprint, "a" * 40, self.now)
+        state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+        manifest = r2.manifest_from_state(self.signed, state, "a" * 40, schema=1 if legacy else 2)
         return FakeS3({**{r2.PREFIX + item.key: item.source.read_bytes() for item in objects},
                        r2.PREFIX + active.key: active.source.read_bytes(),
                        r2.PREFIX + "latest.json": json.dumps(manifest).encode()}), active
@@ -270,7 +271,7 @@ class NativeCIArchiveTests(unittest.TestCase):
         key = r2.PREFIX + "latest.json"
         original = json.loads(client.objects[key])
         for field, value in [("product", "Other"), ("version", "../escape"), ("version", None),
-                             ("tag", "v1.0.0"), ("commit", "bad"), ("commit", 7), ("schema", 2)]:
+                             ("tag", "v1.0.0"), ("commit", "bad"), ("commit", 7), ("schema", 3)]:
             with self.subTest(field=field, value=value):
                 client.objects[key] = json.dumps(original | {field: value}).encode()
                 with self.assertRaises(ValueError):
@@ -280,6 +281,13 @@ class NativeCIArchiveTests(unittest.TestCase):
             archive.current_tag(r2.S3Store(client))
         del client.objects[r2.PREFIX + active.key]
         self.assertIsNone(archive.current_tag(r2.S3Store(client)))
+
+    def test_legacy_pointer_can_recover_the_authenticated_source_tag(self):
+        client, _ = self.channel(legacy=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)/"recovered"
+            self.assertEqual(archive.select_and_restore(r2.S3Store(client), output, self.keyring, self.fingerprint),
+                             "native/v1.0.0")
 
     def test_given_missing_authority_when_recovered_then_only_confirmed_absence_is_first_release(self):
         client, active = self.channel()
