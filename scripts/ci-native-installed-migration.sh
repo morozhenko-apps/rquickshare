@@ -65,6 +65,11 @@ classify_startup_journal() {
       'desktop:rQuickShare Native: Cannot observe desktop privacy state') label=privacy-state-unavailable ;;
       'desktop:rQuickShare Native: Another panel owns the desktop service or registration failed') label=registration ;;
       'desktop:rQuickShare Native: GTK application failed') label=gtk-application ;;
+      'desktop:rQuickShare Native: Desktop service connection lost. Restart the panel.') label=desktop-connection-lost ;;
+      'desktop:rQuickShare Native: Tray watcher changed. Restart the panel.') label=tray-changed ;;
+      'desktop:rQuickShare Native: Cannot start the updated native desktop') label=desktop-exec-failed ;;
+      'desktop:Cannot start the updated native desktop: '*) label=desktop-exec-failed ;;
+      'daemon:Cannot start the updated native daemon: '*) label=daemon-exec-failed ;;
     esac
     if [[ -n $label && ! ${emitted[$label]+present} ]]; then
       printf 'journal-%s=%s\n' "$role" "$label"
@@ -348,27 +353,69 @@ read_phase() { sudo -n timeout 150s bash -c 'IFS= read -r received < "$1"; [[ $r
 release_phase() { sudo -n timeout 10s bash -c 'printf "%s\n" "$2" > "$1"' _ "$home/release" "$1"; }
 manager() { sudo -n systemctl --no-ask-password --user --machine="$account@.host" "$@"; }
 broker() { sudo -n -u "$account" env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$created_uid/bus" busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus "$@"; }
+worker_failure() {
+  if [[ $2 == report ]]; then printf 'worker-%s=%s\n' "$1" "$3" >&2; fi
+}
+observe_worker() {
+  local role=$1 detail=${2:-quiet} unit executable bus state result pid owner installed observed reply
+  unit=rquickshare-$role.service
+  case $role in
+    desktop) executable=/usr/bin/rquickshare; bus=io.github.morozhenko_apps.RQuickShare.Desktop ;;
+    daemon) executable=/usr/libexec/rquickshare-daemon; bus=io.github.morozhenko_apps.RQuickShare ;;
+    *) return 1 ;;
+  esac
+  state=$(manager show "$unit" -p ActiveState --value 2>/dev/null) || { worker_failure "$role" "$detail" state-unavailable; return 1; }
+  case $state in
+    active) ;;
+    inactive|failed|activating|deactivating|reloading|maintenance)
+      worker_failure "$role" "$detail" "state-$state"
+      result=$(manager show "$unit" -p Result --value 2>/dev/null) || result=unavailable
+      case $result in
+        success|resources|protocol|timeout|exit-code|signal|core-dump|watchdog|start-limit-hit|oom-kill) ;;
+        *) result=unknown ;;
+      esac
+      worker_failure "$role" "$detail" "result-$result"; return 1 ;;
+    *) worker_failure "$role" "$detail" state-unknown; return 1 ;;
+  esac
+  [[ $(manager show "$unit" -p FragmentPath --value 2>/dev/null) == "/usr/lib/systemd/user/$unit" ]] || { worker_failure "$role" "$detail" unit-fragment; return 1; }
+  local dropins
+  dropins=$(manager show "$unit" -p DropInPaths --value 2>/dev/null) || { worker_failure "$role" "$detail" dropins-unavailable; return 1; }
+  [[ -z $dropins ]] || { worker_failure "$role" "$detail" unit-dropins; return 1; }
+  pid=$(manager show "$unit" -p MainPID --value 2>/dev/null) || { worker_failure "$role" "$detail" pid-unavailable; return 1; }
+  [[ $pid =~ ^[1-9][0-9]*$ ]] || { worker_failure "$role" "$detail" pid-invalid; return 1; }
+  owner=$(sudo -n stat -c '%u' "/proc/$pid" 2>/dev/null) || { worker_failure "$role" "$detail" process-unavailable; return 1; }
+  [[ $owner == "$created_uid" ]] || { worker_failure "$role" "$detail" process-owner; return 1; }
+  owner=$(sudo -n stat -Lc '%u' "/proc/$pid/exe" 2>/dev/null) || { worker_failure "$role" "$detail" executable-unavailable; return 1; }
+  [[ $owner == 0 ]] || { worker_failure "$role" "$detail" executable-owner; return 1; }
+  installed=$(stat -Lc '%d:%i' "$executable" 2>/dev/null) || { worker_failure "$role" "$detail" installed-unavailable; return 1; }
+  observed=$(sudo -n stat -Lc '%d:%i' "/proc/$pid/exe" 2>/dev/null) || { worker_failure "$role" "$detail" executable-unavailable; return 1; }
+  [[ $installed == "$observed" ]] || { worker_failure "$role" "$detail" executable-stale; return 1; }
+  reply=$(broker GetConnectionUnixProcessID s "$bus" 2>/dev/null) || { worker_failure "$role" "$detail" bus-owner-unavailable; return 1; }
+  [[ $reply == "u $pid" ]] || { worker_failure "$role" "$detail" bus-owner-mismatch; return 1; }
+  if [[ $detail == report ]]; then printf 'worker-%s=match\n' "$role" >&2; fi
+  printf '%s\n' "$pid"
+}
 workers() {
-  local role unit executable bus pid owner installed observed
+  local role
   for role in desktop daemon; do
-    unit=rquickshare-$role.service
-    if [[ $role == desktop ]]; then executable=/usr/bin/rquickshare; bus=io.github.morozhenko_apps.RQuickShare.Desktop
-    else executable=/usr/libexec/rquickshare-daemon; bus=io.github.morozhenko_apps.RQuickShare; fi
-    [[ $(manager show "$unit" -p ActiveState --value) == active ]] || return 1
-    [[ $(manager show "$unit" -p FragmentPath --value) == "/usr/lib/systemd/user/$unit" ]] || return 1
-    [[ -z $(manager show "$unit" -p DropInPaths --value) ]] || return 1
-    pid=$(manager show "$unit" -p MainPID --value) || return 1
-    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
-    owner=$(sudo -n stat -c '%u' "/proc/$pid") || return 1
-    [[ $owner == "$created_uid" ]] || return 1
-    [[ $(sudo -n stat -Lc '%u' "/proc/$pid/exe") == 0 ]] || return 1
-    installed=$(stat -Lc '%d:%i' "$executable") || return 1
-    observed=$(sudo -n stat -Lc '%d:%i' "/proc/$pid/exe") || return 1
-    [[ $installed == "$observed" ]] || return 1
-    [[ $(broker GetConnectionUnixProcessID s "$bus") == "u $pid" ]] || return 1
-    printf '%s\n' "$pid"
+    observe_worker "$role" || return 1
   done
 }
+installed_images() {
+  stat -Lc '%d:%i' /usr/bin/rquickshare /usr/libexec/rquickshare-daemon
+}
+images_replaced() {
+  local old=$1 new=$2 old_desktop old_daemon new_desktop new_daemon
+  [[ $(wc -l <<< "$old") == 2 && $(wc -l <<< "$new") == 2 ]] || return 1
+  old_desktop=${old%%$'\n'*}; old_daemon=${old#*$'\n'}
+  new_desktop=${new%%$'\n'*}; new_daemon=${new#*$'\n'}
+  local image
+  for image in "$old_desktop" "$old_daemon" "$new_desktop" "$new_daemon"; do
+    [[ $image =~ ^[0-9]+:[1-9][0-9]*$ ]] || return 1
+  done
+  [[ $old_desktop != "$new_desktop" && $old_daemon != "$new_daemon" ]]
+}
+
 read_phase baseline
 baseline_pids=$(workers)
 [[ $(wc -l <<< "$baseline_pids") == 2 ]]
@@ -399,6 +446,7 @@ cold_pids=$(workers)
 while IFS= read -r pid; do ! grep -Fxq "$pid" <<< "$cold_pids" || exit 1; done <<< "$migrated_pids"
 echo 'PASS: cold D-Bus activation of both installed candidate workers (virtual Wayland output)'
 phase=idle-replacement
+before_images=$(installed_images)
 # The cold workers are idle in this isolated login. No activation or service
 # stop is requested during installation of the later revision.
 sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$idle_fixture"
@@ -406,13 +454,22 @@ sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recom
 sudo -n cmp /usr/share/rquickshare-native/ready-v1.sha256 /var/lib/rquickshare-native/ready-v1.sha256
 [[ $(head -n 1 /usr/share/rquickshare-native/ready-v1.sha256) == 'rquickshare-ready-v1 1.0.3-2' ]]
 [[ $(stat -c '%u:%a' /var/lib/rquickshare-native/ready-v1.sha256) == 0:644 ]]
+after_images=$(installed_images)
+if ! images_replaced "$before_images" "$after_images"; then
+  echo 'Later DEB did not replace both executable inodes' >&2; exit 1
+fi
 deadline=$((SECONDS + 30))
 while ! idle_pids=$(workers 2>/dev/null); do
-  [[ $SECONDS -lt $deadline ]] || { echo 'Subsequent idle replacement was not confirmed' >&2; exit 1; }
+  if [[ $SECONDS -ge $deadline ]]; then
+    echo 'Subsequent idle replacement was not confirmed' >&2
+    for role in desktop daemon; do observe_worker "$role" report >/dev/null || true; done
+    exit 1
+  fi
   sleep 1
 done
-[[ $(wc -l <<< "$idle_pids") == 2 && $cold_pids != "$idle_pids" ]]
-while IFS= read -r pid; do ! grep -Fxq "$pid" <<< "$idle_pids" || exit 1; done <<< "$cold_pids"
+# exec preserves PID; the new installed inode and current D-Bus owner are
+# the authoritative evidence for the subsequent generation.
+[[ $(wc -l <<< "$idle_pids") == 2 ]]
 [[ $(manager show rquickshare-desktop.service -p UnitFileState --value) == "$login_preference" ]]
 echo 'PASS: subsequent idle DEB revision replaced both workers without enabling login startup'
 release_phase done
