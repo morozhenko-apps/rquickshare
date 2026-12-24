@@ -127,6 +127,55 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
 
+    def test_given_kded_startup_when_waiting_for_real_control_reply_then_fail_closed(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        helper = 'watcher_modules() {' + source.split('watcher_modules() {', 1)[1].split('\nsession_phase=watcher-control', 1)[0]
+        # Emulate only the external busctl boundary, not the readiness logic.
+        cases = (
+            ('ready', 'as 1 "statusnotifierwatcher"', 0, 1),
+            ('missing-object', 'as 0', 0, 2),
+            ('missing-method', 'as 0', 0, 2),
+            ('permission-denied', '', 1, 1),
+            ('malformed', '', 1, 1),
+            ('never-ready', '', 1, 2),
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            counter = Path(scratch) / 'calls'
+            for scenario, expected, status, calls in cases:
+                with self.subTest(scenario=scenario):
+                    counter.write_text('0')
+                    fake = r'''
+set -Eeuo pipefail
+busctl() {
+    local count
+    count=$(cat "$COUNTER")
+    printf '%s\n' "$((count+1))" > "$COUNTER"
+    case $SCENARIO in
+        ready) printf 'as 1 "statusnotifierwatcher"\n' ;;
+        missing-object|missing-method|never-ready)
+            if [[ $count == 0 || $SCENARIO == never-ready ]]; then
+                if [[ $SCENARIO == missing-method ]]; then printf 'Unknown method\n' >&2
+                else printf 'No such object path\n' >&2; fi
+                return 1
+            fi
+            printf 'as 0\n' ;;
+        permission-denied) printf 'Access denied\n' >&2; return 1 ;;
+        malformed) printf 'b true\n' ;;
+    esac
+}
+# Advance the fake readiness clock without sleeping; the real helper owns
+# the deadline and decides whether another external observation is allowed.
+sleep() { SECONDS=$((SECONDS + 15)); }
+'''
+                    # For transient errors the next readiness observation is
+                    # still allowed; persistent absence stops after the bound.
+                    result = subprocess.run(['bash', '-c', fake + helper + '\nwatcher_modules 15'],
+                                            env={**os.environ, 'COUNTER': str(counter), 'SCENARIO': scenario},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, status)
+                    self.assertEqual(result.stdout.strip(), expected)
+                    self.assertEqual(int(counter.read_text()), calls)
+
     def test_external_actions_are_pinned_to_full_commit_sha(self):
         files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
         self.assertTrue(files)
