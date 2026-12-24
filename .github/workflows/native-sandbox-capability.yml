@@ -76,7 +76,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd
           if [[ "$WATCHER_ONLY" == true ]]; then
-            sudo apt-get install -y --no-install-recommends kwin-wayland plasma-workspace kded6 wayland-utils
+            sudo apt-get install -y --no-install-recommends kwin-wayland plasma-workspace kded6 wayland-utils libglib2.0-bin
           fi
       - name: Verify a real isolated credential-free login
         shell: bash
@@ -139,7 +139,17 @@ jobs:
             export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1
             kwin_wayland --virtual --socket rqs-acceptance --width 1024 --height 768 > "$HOME/kwin.log" 2>&1 &
             kwin_pid=$!
-            trap 'kill -TERM "$kwin_pid" 2>/dev/null || true; wait "$kwin_pid" || true' EXIT
+            finish_watcher() {
+              local status=$?
+              trap - EXIT
+              if [[ $status != 0 ]]; then
+                timeout 5s bash -c 'printf "failed\n" > "$1"' _ "$HOME/ready" || true
+              fi
+              kill -TERM "$kwin_pid" 2>/dev/null || true
+              wait "$kwin_pid" || true
+              exit "$status"
+            }
+            trap finish_watcher EXIT
             export WAYLAND_DISPLAY=rqs-acceptance
             export GTK_A11Y=none GDK_BACKEND=wayland GSK_RENDERER=cairo QT_QPA_PLATFORM=wayland
             deadline=$((SECONDS + 45))
@@ -152,21 +162,58 @@ jobs:
             protocols=$(timeout 10s wayland-info)
             [[ $protocols == *"'zwlr_layer_shell_v1'"* ]] || { echo 'watcher-probe=layer-shell-unavailable'; exit 1; }
             dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
-            if reply=$(LC_ALL=C timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.kde.kded6 0 2>&1); then
-              [[ $reply =~ ^u\ [12]$ ]] || { echo 'watcher-probe=unexpected-activation-reply'; exit 1; }
+            # The prior busctl probe reproduced an unclassified failure. Use
+            # the same typed D-Bus method with GDBus, which retains the error
+            # name. Do not retry activation or print the raw reply.
+            if reply=$(LC_ALL=C timeout 35s gdbus call --session --timeout 30 \
+                --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+                --method org.freedesktop.DBus.StartServiceByName org.kde.kded6 'uint32 0' 2>&1); then
+              [[ $reply == '(uint32 1,)' || $reply == '(uint32 2,)' ]] || { echo 'watcher-probe=unexpected-activation-reply'; exit 1; }
               echo 'watcher-probe=activation-confirmed'
             else
               status=$?
               case "$reply" in
-                *'not provided by any .service files'*|*'ServiceUnknown'*) reason=service-missing ;;
-                *'timed out'*|*'Timeout'*) reason=activation-timeout ;;
-                *'Spawn'*|*'Failed to activate service'*|*'exited with status'*) reason=service-launch-failed ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown:'*|*'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ServiceNotFound:'*) reason=service-missing ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.TimedOut:'*|*'GDBus.Error:org.freedesktop.DBus.Error.NoReply:'*|*'Timeout was reached'*) reason=activation-timeout ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed:'*) reason=exec-failed ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ChildExited:'*) reason=child-exited ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ChildSignaled:'*) reason=child-signaled ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.AccessDenied:'*) reason=access-denied ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.InvalidArgs:'*) reason=invalid-arguments ;;
+                *'GDBus.Error:org.freedesktop.systemd1.'*) reason=systemd-activation-error ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.Failed:'*) reason=dbus-failed ;;
+                *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.'*) reason=service-launch-failed ;;
                 *) reason=other-activation-error ;;
               esac
               if [[ $status == 124 ]]; then reason=activation-timeout; fi
               printf 'watcher-probe=%s\n' "$reason"
+              journal=$(journalctl --user -n 80 --no-pager -o cat 2>/dev/null || true)
+              if [[ $journal == *'Could not connect to display'* || $journal == *'could not connect to display'* ]]; then
+                echo 'watcher-probe=qt-display-unavailable'
+              fi
+              if [[ $journal == *'Could not load the Qt platform plugin'* || $journal == *'could not load the Qt platform plugin'* ]]; then
+                echo 'watcher-probe=qt-platform-plugin-unavailable'
+              fi
               exit 1
             fi
+            control_deadline=$((SECONDS + 15))
+            while :; do
+              if modules=$(LC_ALL=C busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadedModules 2>&1); then
+                [[ $modules =~ ^as\ [0-9]+(\ .*)?$ ]] || { echo 'watcher-probe=invalid-control-reply'; exit 1; }
+                break
+              fi
+              if [[ $modules != *'Unknown object'* && $modules != *'Unknown method'* && $modules != *'does not exist'* ]] || [[ $SECONDS -ge $control_deadline ]]; then
+                echo 'watcher-probe=control-unavailable'; exit 1
+              fi
+              sleep 1
+            done
+            if [[ $modules != *'"statusnotifierwatcher"'* ]]; then
+              [[ $(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s statusnotifierwatcher) == 'b true' ]] || { echo 'watcher-probe=module-unavailable'; exit 1; }
+            fi
+            [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]] || { echo 'watcher-probe=owner-invalid'; exit 1; }
+            [[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]] || { echo 'watcher-probe=protocol-invalid'; exit 1; }
+            echo 'watcher-probe=watcher-confirmed'
+
           fi
           printf 'ready\n' > "$HOME/ready"
           IFS= read -r release < "$HOME/release"
@@ -175,7 +222,7 @@ jobs:
           SESSION
           chmod 0755 "$scratch/session.sh"
           if [[ "$WATCHER_ONLY" == true ]]; then
-            printf -v command 'sudo -n timeout 160s machinectl shell %q /bin/bash %q true' "$account@.host" "$scratch/session.sh"
+            printf -v command 'sudo -n timeout 190s machinectl shell %q /bin/bash %q true' "$account@.host" "$scratch/session.sh"
           else
             printf -v command 'sudo -n timeout 90s machinectl shell %q /bin/bash %q' "$account@.host" "$scratch/session.sh"
           fi
@@ -184,7 +231,7 @@ jobs:
           script -q -e -c "$command" /dev/null </dev/null &
           session_pid=$!
           if [[ "$WATCHER_ONLY" == true ]]; then
-            sudo -n timeout 120s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
+            sudo -n timeout 160s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
           else
             sudo -n timeout 30s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
           fi

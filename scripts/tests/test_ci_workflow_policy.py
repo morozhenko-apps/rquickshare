@@ -100,9 +100,12 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(watcher['type'], 'boolean')
         self.assertEqual(watcher['default'], 'false')
         commands = '\n'.join(step['run'] for step in jobs['installed-session']['steps'])
-        for marker in ('kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'StartServiceByName su org.kde.kded6',
+        for marker in ('kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'StartServiceByName org.kde.kded6',
                        'watcher-probe=activation-confirmed', 'activation-timeout', 'service-missing',
-                       'service-launch-failed', 'unexpected-activation-reply', 'timeout 120s'):
+                       'service-launch-failed', 'unexpected-activation-reply', 'timeout 160s',
+                       'gdbus call --session', 'Spawn.ExecFailed', 'child-exited',
+                       'watcher-probe=watcher-confirmed', 'GetConnectionUnixUser',
+                       'ProtocolVersion', 'finish_watcher', 'qt-display-unavailable'):
             self.assertIn(marker, commands)
         self.assertNotIn('echo "$reply"', commands)
         self.assertEqual(job['runs-on'], 'ubuntu-26.04')
