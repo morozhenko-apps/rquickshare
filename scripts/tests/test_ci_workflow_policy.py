@@ -159,14 +159,78 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         phase = source.split('\nphase=idle-replacement\n', 1)[1].split('\nrelease_phase done\n', 1)[0]
         for expected in ('apt-get install', 'installed 1.0.3-2', 'rquickshare-ready-v1 1.0.3-2',
                          'cmp /usr/share/rquickshare-native/ready-v1.sha256', 'idle_pids=$(workers',
-                         '$cold_pids', 'grep -Fxq', 'UnitFileState', '$login_preference',
+                         'before_images=$(installed_images)', 'after_images=$(installed_images)',
+                         'images_replaced', 'observe_worker "$role" report', 'UnitFileState', '$login_preference',
                          'PASS: subsequent idle DEB revision replaced both workers'):
             self.assertIn(expected, phase)
         for forbidden in ('StartServiceByName', 'release_phase cold', 'systemctl --user', 'manager stop',
-                          'manager restart', 'kill ', 'start-service'):
+                          'manager restart', 'kill ', 'start-service', '$cold_pids !=', 'grep -Fxq'):
             self.assertNotIn(forbidden, phase)
         self.assertIn('derive_idle_revision', source)
         self.assertLess(source.index('phase=idle-fixture'), source.index('phase=baseline-install'))
+
+    def test_given_old_and_installed_images_when_both_changed_then_accept_without_pid_requirement(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        helper = 'images_replaced() {' + source.split('images_replaced() {', 1)[1].split('\nread_phase baseline', 1)[0]
+        for old, new, expected in (
+            ('1:2\n1:3', '1:4\n1:5', 0),
+            ('1:2\n1:3', '1:2\n1:5', 1), ('1:2\n1:3', '1:4\n1:3', 1),
+            ('1:2\n1:3', '1:2\n1:3', 1), ('1:2', '1:4\n1:5', 1),
+            ('1:2\n1:3', '', 1), ('1:2\n1:3', '1:4\n1:5\n1:6', 1),
+            ('1:2\n1:3', '1:0\n1:5', 1), ('1:2\n1:3', 'PRIVATE_FIXTURE\n1:5', 1),
+        ):
+            with self.subTest(old=old, new=new):
+                result = subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + helper + '\nimages_replaced "$OLD" "$NEW"'],
+                                        env={**os.environ, 'OLD': old, 'NEW': new}, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, expected)
+                self.assertEqual(result.stdout + result.stderr, '')
+
+    def test_given_worker_observations_when_gate_fails_then_diagnose_without_private_values(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        helper = 'worker_failure() {' + source.split('worker_failure() {', 1)[1].split('\ninstalled_images() {', 1)[0]
+        fake = r'''
+set -Eeuo pipefail
+created_uid=1000
+manager() {
+    local field=$4
+    case $field in
+        ActiveState) case $SCENARIO in state-unavailable) return 1;; state-inactive) echo inactive;; state-failed) echo failed;; state-unknown) echo PRIVATE_FIXTURE;; *) echo active;; esac;;
+        Result) if [[ $SCENARIO == state-failed ]]; then echo exit-code; else echo PRIVATE_FIXTURE; fi;;
+        FragmentPath) if [[ $SCENARIO == unit-fragment ]]; then echo PRIVATE_FIXTURE; else echo "/usr/lib/systemd/user/$2"; fi;;
+        DropInPaths) case $SCENARIO in dropins-unavailable) return 1;; unit-dropins) echo PRIVATE_FIXTURE;; esac;;
+        MainPID) case $SCENARIO in pid-unavailable) return 1;; pid-invalid) echo PRIVATE_FIXTURE;; *) echo 321;; esac;;
+    esac
+    return 0
+}
+stat() { if [[ $SCENARIO == installed-unavailable ]]; then return 1; fi; echo 1:5; }
+sudo() {
+    case $4:$5 in
+        %u:/proc/321) case $SCENARIO in process-unavailable) return 1;; process-owner) echo 1001;; *) echo 1000;; esac;;
+        %u:/proc/321/exe) case $SCENARIO in executable-unavailable) return 1;; executable-owner) echo 1000;; *) echo 0;; esac;;
+        %d:%i:/proc/321/exe) if [[ $SCENARIO == executable-stale ]]; then echo 1:2; else echo 1:5; fi;;
+        *) return 1;;
+    esac
+}
+broker() { case $SCENARIO in bus-owner-unavailable) return 1;; bus-owner-mismatch) echo 'u 322';; *) echo 'u 321';; esac; }
+'''
+        cases = ('match', 'state-unavailable', 'state-inactive', 'state-failed', 'state-unknown', 'unit-fragment',
+                 'dropins-unavailable', 'unit-dropins', 'pid-unavailable', 'pid-invalid', 'process-unavailable',
+                 'process-owner', 'executable-unavailable', 'executable-owner', 'installed-unavailable',
+                 'executable-stale', 'bus-owner-unavailable', 'bus-owner-mismatch')
+        for role in ('desktop', 'daemon'):
+            for scenario in cases:
+                for detail in ('quiet', 'report'):
+                    with self.subTest(role=role, scenario=scenario, detail=detail):
+                        result = subprocess.run(['bash', '-c', fake + helper + '\nobserve_worker "$ROLE" "$DETAIL"'],
+                                                env={**os.environ, 'ROLE': role, 'SCENARIO': scenario, 'DETAIL': detail},
+                                                capture_output=True, text=True, timeout=5)
+                        self.assertEqual(result.returncode, 0 if scenario == 'match' else 1)
+                        self.assertEqual(result.stdout.strip(), '321' if scenario == 'match' else '')
+                        expected = [f'worker-{role}={scenario}'] if detail == 'report' else []
+                        if detail == 'report' and scenario in ('state-inactive', 'state-failed'):
+                            expected.append(f'worker-{role}=result-' + ('exit-code' if scenario == 'state-failed' else 'unknown'))
+                        self.assertEqual(result.stderr.splitlines(), expected)
+                        self.assertNotIn('PRIVATE_FIXTURE', result.stdout + result.stderr)
 
     def test_given_user_manager_environment_when_verified_then_require_exact_runtime_and_bus_values(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
@@ -228,6 +292,10 @@ class CIWorkflowPolicyTests(unittest.TestCase):
             ('desktop', 'rQuickShare Native: KDE tray watcher unavailable or changed', 'journal-desktop=tray-unavailable'),
             ('desktop', 'rQuickShare Native: Cannot observe desktop privacy state', 'journal-desktop=privacy-state-unavailable'),
             ('desktop', 'rQuickShare Native: Another panel owns the desktop service or registration failed', 'journal-desktop=registration'),
+            ('desktop', 'rQuickShare Native: Desktop service connection lost. Restart the panel.', 'journal-desktop=desktop-connection-lost'),
+            ('desktop', 'rQuickShare Native: Tray watcher changed. Restart the panel.', 'journal-desktop=tray-changed'),
+            ('desktop', 'Cannot start the updated native desktop: PRIVATE_FIXTURE', 'journal-desktop=desktop-exec-failed'),
+            ('daemon', 'Cannot start the updated native daemon: PRIVATE_FIXTURE', 'journal-daemon=daemon-exec-failed'),
             ('desktop', 'Native startup error: Owner', 'journal-desktop=unclassified'),
             ('daemon', 'unrelated PRIVATE_FIXTURE payload', 'journal-daemon=unclassified'),
         )
