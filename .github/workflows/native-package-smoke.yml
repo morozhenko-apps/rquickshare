@@ -14,6 +14,7 @@ concurrency:
 jobs:
   native_debian:
     runs-on: ubuntu-26.04
+    timeout-minutes: 110
     # Build and test directly on the target ABI; no nested Docker namespace restriction.
     steps:
       - name: Install native build and isolated-check prerequisites
@@ -36,6 +37,8 @@ jobs:
           bwrap --die-with-parent --unshare-user --unshare-pid \
             --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install isolated publication contract-test dependencies (no credentials)
         shell: bash
@@ -58,6 +61,7 @@ jobs:
             core_lib -> target
             native_desktop -> target
           shared-key: native-ubuntu-26.04
+          save-if: ${{ github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' }}
 
       - name: Core and package quality gate
         shell: bash
@@ -105,13 +109,18 @@ jobs:
         with:
           name: rquickshare-native-ubuntu-26.04
           path: |
-            ${{ runner.temp }}/native-packages/*.deb
-            ${{ runner.temp }}/native-packages/*.deb.sha256
+            ${{ runner.temp }}/native-packages/rquickshare-native_*_amd64.deb
+            ${{ runner.temp }}/native-packages/rquickshare-native_*_amd64.deb.sha256
           if-no-files-found: error
+          retention-days: 1
 
       - name: Upload unsigned APT staging artifact (not a published repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
         with:
           name: UNSIGNED-rquickshare-native-ubuntu26.04
-          path: ${{ runner.temp }}/native-apt-unsigned/
+          path: |
+            ${{ runner.temp }}/native-apt-unsigned/linux/Packages
+            ${{ runner.temp }}/native-apt-unsigned/linux/Packages.gz
+            ${{ runner.temp }}/native-apt-unsigned/linux/Release
           if-no-files-found: error
+          retention-days: 1
