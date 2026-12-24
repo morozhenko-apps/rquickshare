@@ -24,6 +24,28 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.preflight = workflow('lint.yml')
         self.gtk = workflow('native-gtk-ui.yml')
 
+    def test_fedora_candidate_is_independent_manual_dev_only_lane(self):
+        doc = workflow('native-package-smoke.yml')
+        self.assertEqual(set(doc['on']), {'workflow_dispatch'})
+        target = doc['on']['workflow_dispatch']['inputs']['target']
+        self.assertEqual(target['options'], ['ubuntu', 'fedora'])
+        self.assertEqual(target['default'], 'ubuntu')
+        self.assertIn('inputs.target', doc['concurrency']['group'])
+        self.assertEqual(doc['jobs']['native_debian']['if'], "inputs.target == 'ubuntu'")
+        job = doc['jobs']['native_fedora']
+        self.assertEqual(job['if'], "github.ref == 'refs/heads/dev' && inputs.target == 'fedora'")
+        self.assertEqual(job['runs-on'], 'ubuntu-24.04')
+        self.assertNotIn('environment', job)
+        self.assertEqual(doc['permissions'], {'contents': 'read'})
+        self.assertIn('@sha256:', job['env']['FEDORA_IMAGE'])
+        for step in job['steps']:
+            self.assertNotIn('secrets.', str(step))
+            self.assertNotIn('--privileged', str(step))
+        upload = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@'))
+        self.assertEqual(upload['with']['retention-days'], '1')
+        self.assertIn('.src.rpm', upload['with']['path'])
+        self.assertNotIn('.deb', upload['with']['path'])
+
     def test_native_candidate_transport_is_manual_bounded_and_contains_no_duplicate_package(self):
         doc = workflow('native-package-smoke.yml')
         self.assertEqual(set(doc['on']), {'workflow_dispatch'})
