@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import native_apt as apt
+import native_candidate_acquire as candidate
 import test_native_deb as deb_test
 
 
@@ -241,6 +242,41 @@ class NativeAptTests(unittest.TestCase):
                     with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                         apt.sign(unsigned, signed, self.home, self.keyring, self.fingerprint, self.now, self.signed)
                     self.assertFalse(signed.exists())
+
+    def test_given_signed_fixture_when_previous_candidate_acquired_then_exact_verified_files_are_returned(self):
+        with tempfile.TemporaryDirectory(prefix="rqs-prior-fixture-") as temporary:
+            root = Path(temporary)
+            output = root / "prior"
+            self.assertEqual(candidate.primary_fingerprint(self.keyring), self.fingerprint)
+            state = candidate.acquire(self.signed / "linux", "1.0.0-1", output, self.keyring, self.fingerprint)
+            expected = hashlib.sha256(self.package.read_bytes()).hexdigest()
+            self.assertEqual(state, {"version": "1.0.0-1", "architecture": "amd64",
+                                     "size": self.package.stat().st_size, "sha256": expected})
+            filename = "rquickshare-native_1.0.0-1_amd64.deb"
+            self.assertEqual({p.name for p in output.iterdir()}, {filename, filename + ".sha256"})
+            self.assertEqual((output / filename).read_bytes(), self.package.read_bytes())
+            with self.assertRaises(ValueError):
+                candidate.acquire(self.signed / "linux", "1.0.0-1", output, self.keyring, self.fingerprint)
+            self.assertEqual((output / filename).read_bytes(), self.package.read_bytes())
+
+    def test_given_untrusted_or_wrong_baseline_when_acquisition_fails_then_no_output_is_published(self):
+        with tempfile.TemporaryDirectory(prefix="rqs-prior-reject-") as temporary:
+            root = Path(temporary)
+            output = root / "prior"
+            for version, key, fingerprint in [("1.0.0-1.debug", self.keyring, self.fingerprint),
+                                              ("1.0.1-1", self.keyring, self.fingerprint),
+                                              ("1.0.0-1", self.keys[1][0], self.keys[1][1])]:
+                with self.subTest(version=version, wrong_key=key != self.keyring), self.assertRaises(ValueError):
+                    candidate.acquire(self.signed / "linux", version, output, key, fingerprint)
+                self.assertFalse(output.exists())
+            corrupted = self.copy(root)
+            filename = "rquickshare-native_1.0.0-1_amd64.deb"
+            sidecar = corrupted / "linux" / (filename + ".sha256")
+            self.assertTrue(sidecar.is_file())
+            sidecar.write_text("0" * 64 + "  " + filename + "\n")
+            with self.assertRaises(ValueError):
+                candidate.acquire(corrupted / "linux", "1.0.0-1", output, self.keyring, self.fingerprint)
+            self.assertFalse(output.exists())
 
     def test_given_real_apt_with_isolated_state_when_signed_channel_is_acquired_then_candidate_and_download_match_and_wrong_key_fails(self):
         self.assert_apt_acquisition((self.signed / "linux").as_uri())
