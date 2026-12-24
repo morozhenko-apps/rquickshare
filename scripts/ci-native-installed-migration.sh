@@ -29,7 +29,7 @@ cleanup() {
        sudo -n -u "$account" test -f "$home/session-diagnostic" &&
        ! sudo -n -u "$account" test -L "$home/session-diagnostic"; then
       # Print only fixed phase names and allowlisted unit/result fields.
-      sudo -n -u "$account" grep -E '^(session-phase=(login|wayland|watcher|baseline-activation|cold-activation|shutdown)|rquickshare-(desktop|daemon)\.service|ActiveState=[a-z-]+|SubState=[a-z-]+|Result=[a-z-]+|ExecMainStatus=[0-9]+|known-error=(unsupported-layer-shell|display-unavailable|tray-unavailable|privacy-state-unavailable))$' "$home/session-diagnostic" | head -24 || true
+      sudo -n -u "$account" grep -E '^(session-phase=(login|wayland|watcher-(activation|control|load|owner|protocol)|baseline-activation|cold-activation|shutdown)|rquickshare-(desktop|daemon)\.service|ActiveState=[a-z-]+|SubState=[a-z-]+|Result=[a-z-]+|ExecMainStatus=[0-9]+|known-error=(unsupported-layer-shell|display-unavailable|tray-unavailable|privacy-state-unavailable))$' "$home/session-diagnostic" | head -24 || true
     fi
   fi
   if [[ -n $created_uid ]]; then
@@ -121,13 +121,37 @@ protocols=$(timeout 10s wayland-info)
 [[ $protocols == *"'zwlr_layer_shell_v1'"* ]]
 # Export only the necessary display settings to the real broker and manager.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
-session_phase=watcher
+session_phase=watcher-activation
 timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.kde.kded6 0 | grep -Eq '^u [12]$'
-modules=$(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadedModules)
+# KDED registers its service before constructing Kded (which exports /kded).
+# StartServiceByName alone is therefore not a control-interface readiness proof.
+# Retry only the explicit missing-object/method startup condition, never a
+# failed module load or arbitrary D-Bus errors.
+watcher_modules() {
+  local deadline=$((SECONDS + $1)) reply
+  while :; do
+    if reply=$(LC_ALL=C busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadedModules 2>&1); then
+      [[ $reply =~ ^as\ [0-9]+(\ .*)?$ ]] || return 1
+      printf '%s\n' "$reply"
+      return 0
+    fi
+    case $reply in
+      *'No such object path'*|*'Unknown object'*|*'UnknownObject'*|*'Unknown method'*|*'UnknownMethod'*) ;;
+      *) return 1 ;;
+    esac
+    [[ $SECONDS -lt $deadline ]] || return 1
+    sleep 1
+  done
+}
+session_phase=watcher-control
+modules=$(watcher_modules 15)
+session_phase=watcher-load
 if [[ $modules != *'"statusnotifierwatcher"'* ]]; then
   [[ $(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s statusnotifierwatcher) == 'b true' ]]
 fi
+session_phase=watcher-owner
 [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]]
+session_phase=watcher-protocol
 [[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]]
 activate() {
   timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.morozhenko_apps.RQuickShare.Desktop 0 | grep -Eq '^u [12]$'
