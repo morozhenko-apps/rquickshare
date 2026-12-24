@@ -203,10 +203,43 @@ finish_session() {
   exit "$status"
 }
 trap finish_session EXIT
+verify_activation_manager_environment() {
+  local manager_env=$1
+  grep -Fxq "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" <<< "$manager_env" &&
+    grep -Fxq "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" <<< "$manager_env"
+}
+prepare_activation_environment() {
+  local uid=$1 manager_env runtime_owner bus_owner manager_pid deadline
+  [[ ${XDG_RUNTIME_DIR:-} == "/run/user/$uid" && -d $XDG_RUNTIME_DIR && ! -L $XDG_RUNTIME_DIR ]] || { echo 'activation-environment=invalid-runtime'; return 1; }
+  runtime_owner=$(stat -c '%u:%a' "$XDG_RUNTIME_DIR") || return 1
+  [[ $runtime_owner == "$uid:700" ]] || { echo 'activation-environment=runtime-owner-invalid'; return 1; }
+  [[ -S "$XDG_RUNTIME_DIR/bus" && ! -L "$XDG_RUNTIME_DIR/bus" ]] || return 1
+  bus_owner=$(stat -c '%u' "$XDG_RUNTIME_DIR/bus") || return 1
+  [[ $bus_owner == "$uid" ]] || { echo 'activation-environment=bus-owner-invalid'; return 1; }
+  # The PAM login is the authority for these two values. Never import an
+  # inherited runner address or write to another user's session manager.
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  [[ $(timeout 10s loginctl show-user "$uid" -p Service --value) == "user@$uid.service" ]] || { echo 'activation-environment=manager-service-invalid'; return 1; }
+  deadline=$((SECONDS + 15))
+  while ! [[ -S "$XDG_RUNTIME_DIR/systemd/private" ]]; do
+    [[ $SECONDS -lt $deadline ]] || { echo 'activation-environment=manager-socket-unavailable'; return 1; }
+    sleep 1
+  done
+  [[ ! -L "$XDG_RUNTIME_DIR/systemd/private" && $(stat -c '%u' "$XDG_RUNTIME_DIR/systemd/private") == "$uid" ]] || { echo 'activation-environment=manager-socket-owner-invalid'; return 1; }
+  manager_pid=$(timeout 10s systemctl show "user@$uid.service" -p MainPID --value) || return 1
+  [[ $manager_pid =~ ^[1-9][0-9]*$ && $(stat -c '%u' "/proc/$manager_pid") == "$uid" ]] || { echo 'activation-environment=manager-process-owner-invalid'; return 1; }
+  # Update the broker and the verified systemd user manager independently.
+  # The manager's well-known bus name may not yet be registered.
+  dbus-update-activation-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS || { echo 'activation-environment=broker-import-failed'; return 1; }
+  systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS || { echo 'activation-environment=manager-import-failed'; return 1; }
+  manager_env=$(systemctl --user show-environment) || return 1
+  verify_activation_manager_environment "$manager_env" || { echo 'activation-environment=manager-readback-mismatch'; return 1; }
+  echo 'activation-environment=confirmed'
+}
 [[ -n ${XDG_SESSION_ID:-} && ${XDG_RUNTIME_DIR:-} == "/run/user/$uid" ]]
 [[ $(loginctl show-session "$XDG_SESSION_ID" -p User --value) == "$uid" ]]
 [[ $(loginctl show-user "$uid" -p Linger --value) == no && -n $(loginctl show-user "$uid" -p Sessions --value) ]]
-test -S "$XDG_RUNTIME_DIR/bus"
+prepare_activation_environment "$uid"
 busctl --user get-property org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus Features | grep -q '"SystemdActivation"'
 # Both the published baseline and candidate require a real Wayland Layer
 # Shell compositor and same-user KDE tray watcher. Xvfb cannot provide them.
@@ -225,7 +258,10 @@ done
 protocols=$(timeout 10s wayland-info)
 [[ $protocols == *"'zwlr_layer_shell_v1'"* ]]
 # Export only the necessary display settings to the real broker and manager.
-dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
+dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
+systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
+manager_display_env=$(systemctl --user show-environment)
+grep -Fxq "WAYLAND_DISPLAY=$WAYLAND_DISPLAY" <<< "$manager_display_env"
 session_phase=watcher-activation
 # Start the real desktop-session prerequisite only; the two product workers
 # below must still be activated by the genuine user D-Bus/systemd.
