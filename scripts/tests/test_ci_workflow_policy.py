@@ -110,7 +110,9 @@ class CIWorkflowPolicyTests(unittest.TestCase):
                        'gdbus call --session', 'Spawn.ExecFailed', 'child-exited',
                        'watcher-probe=watcher-confirmed', 'GetConnectionUnixUser',
                        'ProtocolVersion', 'finish_watcher', 'qt-display-unavailable',
-                       'qpa-dependencies-confirmed', 'QT_DEBUG_PLUGINS=1 kded6',
+                       'qpa-dependencies-confirmed', 'dpkg -L libqt6waylandclient6',
+                       'qt-platform-plugin-not-discovered', 'qt-platform-library-loaded',
+                       'QT_DEBUG_PLUGINS=1 kded6',
                        'GetConnectionUnixProcessID s org.kde.kded6',
                        'supervised-start-confirmed'):
             self.assertIn(marker, commands)

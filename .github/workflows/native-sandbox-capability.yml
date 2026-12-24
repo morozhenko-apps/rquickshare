@@ -179,7 +179,7 @@ jobs:
               # Isolate D-Bus launch semantics from initialization of the real
               # Qt client. Check the installed platform plugin's link dependencies
               # without emitting paths or raw ldd output.
-              mapfile -t plugins < <(dpkg -L qt6-wayland | grep -E '/platforms/libqwayland[^/]*\.so$')
+              mapfile -t plugins < <(dpkg -L libqt6waylandclient6 | grep -E '/platforms/libqwayland[^/]*\.so$')
               [[ ${#plugins[@]} -gt 0 ]] || { echo 'watcher-probe=qpa-plugin-file-missing'; exit 1; }
               for plugin in "${plugins[@]}"; do
                 dependencies=$(ldd "$plugin")
@@ -204,8 +204,14 @@ jobs:
                   if [[ $output == *'Could not load the Qt platform plugin'* || $output == *'could not load the Qt platform plugin'* ]]; then
                     echo 'watcher-probe=qt-platform-plugin-unavailable'
                   fi
+                  if [[ $output == *'Could not find the Qt platform plugin'* || $output == *'could not find the Qt platform plugin'* ]]; then
+                    echo 'watcher-probe=qt-platform-plugin-not-discovered'
+                  fi
                   if [[ $output == *'Cannot load library'* && $output == *'not found'* ]]; then
                     echo 'watcher-probe=qt-library-load-failed'
+                  fi
+                  if grep -Eq 'libqwayland\.so"? loaded library[[:space:]]*$' <<< "$output"; then
+                    echo 'watcher-probe=qt-platform-library-loaded'
                   fi
                   echo 'watcher-probe=supervised-owner-unavailable'; exit 1
                 fi
