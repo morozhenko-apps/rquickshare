@@ -141,7 +141,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         subprocess.run(['bash', '-n'], input=session, text=True, check=True)
         for expected in ('GITHUB_ACTIONS', 'github-hosted', 'machinectl shell', 'kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'SystemdActivation',
                          'GDK_BACKEND=wayland', 'org.kde.kded6 loadModule', 'GetConnectionUnixUser',
-                         'org.kde.StatusNotifierWatcher', 'dbus-update-activation-environment --systemd',
+                         'org.kde.StatusNotifierWatcher', 'dbus-update-activation-environment', 'systemctl --user import-environment',
                          'StartServiceByName', 'NameHasOwner', 'GetConnectionUnixProcessID',
                          'MainPID', 'FragmentPath', 'DropInPaths', 'ready-v1.sha256', 'UnitFileState',
                          'apt-get install', 'dpkg --purge', 'receipt',
@@ -157,12 +157,23 @@ class CIWorkflowPolicyTests(unittest.TestCase):
     def test_given_user_manager_environment_when_verified_then_require_exact_runtime_and_bus_values(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
         probe = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])
+        self.assertIn('trap finish_login EXIT', probe)
+        self.assertIn('activation-environment=manager-readback-mismatch', probe)
         for text_source in (source, probe):
             helper = 'verify_activation_manager_environment() {' + text_source.split('verify_activation_manager_environment() {', 1)[1].split('prepare_activation_environment() {', 1)[0].rstrip()
             preparation = 'prepare_activation_environment() {' + text_source.split('prepare_activation_environment() {', 1)[1].split('prepare_activation_environment "$uid"', 1)[0]
-            self.assertIn('[[ $runtime_owner == "$uid:700" ]] || return 1', preparation)
-            self.assertIn('[[ $bus_owner == "$uid" ]] || return 1', preparation)
-            self.assertLess(preparation.index('GetConnectionUnixUser s org.freedesktop.systemd1'), preparation.index('dbus-update-activation-environment --systemd XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS'))
+            self.assertIn('[[ $runtime_owner == "$uid:700" ]] || { echo ', preparation)
+            self.assertIn('runtime-owner-invalid', preparation)
+            self.assertIn('[[ $bus_owner == "$uid" ]] || { echo ', preparation)
+            self.assertIn('bus-owner-invalid', preparation)
+            self.assertIn('loginctl show-user "$uid" -p Service --value', preparation)
+            self.assertIn('$XDG_RUNTIME_DIR/systemd/private', preparation)
+            self.assertIn('manager-socket-owner-invalid', preparation)
+            self.assertIn('systemctl show "user@$uid.service" -p MainPID --value', preparation)
+            self.assertIn('/proc/$manager_pid', preparation)
+            self.assertLess(preparation.index('manager-process-owner-invalid'), preparation.index('dbus-update-activation-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS'))
+            self.assertIn('systemctl --user import-environment XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS', preparation)
+            self.assertNotIn('GetConnectionUnixUser s org.freedesktop.systemd1', preparation)
             self.assertIn('verify_activation_manager_environment "$manager_env"', preparation)
             cases = (
                 ('XDG_RUNTIME_DIR=/run/user/1000\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus', 0),
