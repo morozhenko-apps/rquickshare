@@ -419,6 +419,98 @@ images_replaced() {
   [[ $old_desktop != "$new_desktop" && $old_daemon != "$new_daemon" ]]
 }
 
+# These diagnostic projections accept only the fixed contract shape and emit no
+# identifiers, file paths, tokens, names, counts or uncontrolled strings.
+classify_idle_settings() {
+  jq -er '
+    select(.type == "(sbybtsyiysbtbbysssy)") | .data | select(type == "array" and length == 1) | .[0] |
+    select(type == "array" and length == 19 and
+      (.[1]|type == "boolean") and (.[3]|type == "boolean") and
+      (.[12]|type == "boolean") and (.[13]|type == "boolean") and
+      (.[14]|type == "number" and . >= 0 and . <= 4 and floor == .)) |
+    "settings-available=\(.[1])", "settings-configured=\(.[3])",
+    "settings-running=\(.[12])", "settings-restart-required=\(.[13])", "settings-error=\(.[14])"
+  ' 2>/dev/null
+}
+classify_idle_snapshot() {
+  jq -er '
+    select(.type == "sstsbuutuuu") | .data |
+    select(type == "array" and length == 11 and
+      (.[3] == "running" or .[3] == "draining" or .[3] == "stopped") and
+      (.[4]|type == "boolean") and all(.[5,6,7,9,10]; type == "number" and . >= 0 and floor == .)) |
+    "snapshot-lifecycle=\(.[3])", "snapshot-synchronized=\(.[4])",
+    "snapshot-resources-empty=\(.[5] == 0 and .[6] == 0 and .[7] == 0)",
+    "snapshot-selections-empty=\(.[9] == 0)", "snapshot-transfers-empty=\(.[10] == 0)"
+  ' 2>/dev/null
+}
+report_idle_readiness() {
+  # Inspect the exact files as the actual session user; never print their bytes.
+  sudo -n -u "$account" bash -s <<'READINESS' || echo 'readiness-input=unavailable'
+set -u
+cd / || exit 1
+manifest=usr/share/rquickshare-native/ready-v1.sha256
+receipt=var/lib/rquickshare-native/ready-v1.sha256
+for file in "$manifest" "$receipt" usr/bin/rquickshare usr/libexec/rquickshare-daemon; do
+  if [[ ! -f $file || -L $file || ! -r $file ]]; then echo 'readiness-input=unreadable'; exit 0; fi
+  meta=$(stat -c '%u:%a:%h' "$file" 2>/dev/null) || exit 1
+  case $file in
+    "$manifest"|"$receipt")
+      [[ $meta == 0:644:1 && $(stat -c '%s' "$file" 2>/dev/null) -le 256 ]] || { echo 'readiness-input=manifest-metadata'; exit 0; } ;;
+    *) [[ $meta == 0:755:1 ]] || { echo 'readiness-input=worker-metadata'; exit 0; } ;;
+  esac
+done
+cmp -s "$manifest" "$receipt" || { echo 'readiness-input=receipt-mismatch'; exit 0; }
+[[ $(head -n 1 "$manifest") == 'rquickshare-ready-v1 1.0.3-2' ]] || { echo 'readiness-input=wrong-generation'; exit 0; }
+# Hash the complete actual files, exactly as the production readiness contract.
+actual=$(printf 'rquickshare-ready-v1 1.0.3-2\n'; sha256sum -- usr/bin/rquickshare usr/libexec/rquickshare-daemon) || exit 1
+cmp -s "$manifest" <(printf '%s\n' "$actual") || { echo 'readiness-input=hash-mismatch'; exit 0; }
+echo 'readiness-input=match'
+READINESS
+}
+report_idle_worker_path() {
+  local role=$1 expected pid path
+  case $role in desktop) expected=/usr/bin/rquickshare;; daemon) expected=/usr/libexec/rquickshare-daemon;; *) return 1;; esac
+  pid=$(manager show "rquickshare-$role.service" -p MainPID --value 2>/dev/null) || pid=
+  if [[ ! $pid =~ ^[1-9][0-9]*$ ]] || [[ $(sudo -n stat -c '%u' "/proc/$pid" 2>/dev/null) != "$created_uid" ]]; then
+    echo "worker-$role-path=unavailable"; return 0
+  fi
+  path=$(sudo -n readlink "/proc/$pid/exe" 2>/dev/null) || path=
+  case $path in
+    "$expected") echo "worker-$role-path=installed";;
+    "$expected (deleted)") echo "worker-$role-path=deleted";;
+    '') echo "worker-$role-path=unavailable";;
+    *) echo "worker-$role-path=other";;
+  esac
+}
+report_idle_daemon_state() {
+  local service=io.github.morozhenko_apps.RQuickShare pid reply unique json
+  pid=$(manager show rquickshare-daemon.service -p MainPID --value 2>/dev/null) || pid=
+  if [[ ! $pid =~ ^[1-9][0-9]*$ ]] || [[ $(sudo -n stat -c '%u' "/proc/$pid" 2>/dev/null) != "$created_uid" ]]; then
+    echo 'idle-state=owner-unverified'; return 0
+  fi
+  reply=$(broker GetNameOwner s "$service" 2>/dev/null) || reply=
+  local owner_pattern='^s ":([0-9]+)\.([0-9]+)"$'
+  if [[ ! $reply =~ $owner_pattern ]]; then echo 'idle-state=owner-unverified'; return 0; fi
+  unique=":${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+  # Pin the unique current owner before reading; never activate a service.
+  if [[ $(broker GetConnectionUnixProcessID s "$unique" 2>/dev/null) != "u $pid" ]] ||
+     [[ $(broker GetConnectionUnixUser s "$unique" 2>/dev/null) != "u $created_uid" ]]; then
+    echo 'idle-state=owner-unverified'; return 0
+  fi
+  if json=$(sudo -n -u "$account" env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$created_uid/bus" \
+      busctl --user --auto-start=no --timeout=5s --json=short call "$unique" /io/github/morozhenko_apps/RQuickShare \
+      "$service.Settings2" Read 2>/dev/null); then
+    printf '%s' "$json" | classify_idle_settings || echo 'settings-read=invalid'
+  else echo 'settings-read=unavailable'; fi
+  # This is after failure: the temporary busctl caller disconnects immediately,
+  # releasing its own snapshot through the existing NameOwnerChanged handling.
+  if json=$(sudo -n -u "$account" env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$created_uid/bus" \
+      busctl --user --auto-start=no --timeout=5s --json=short call "$unique" /io/github/morozhenko_apps/RQuickShare \
+      "$service.Manager2" BeginSnapshot 2>/dev/null); then
+    printf '%s' "$json" | classify_idle_snapshot || echo 'snapshot-read=invalid'
+  else echo 'snapshot-read=unavailable'; fi
+}
+
 read_phase baseline
 baseline_pids=$(workers)
 [[ $(wc -l <<< "$baseline_pids") == 2 ]]
@@ -465,7 +557,12 @@ deadline=$((SECONDS + 30))
 while ! idle_pids=$(workers 2>/dev/null); do
   if [[ $SECONDS -ge $deadline ]]; then
     echo 'Subsequent idle replacement was not confirmed' >&2
-    for role in desktop daemon; do observe_worker "$role" report >/dev/null || true; done
+    for role in desktop daemon; do
+      observe_worker "$role" report >/dev/null || true
+      report_idle_worker_path "$role"
+    done
+    report_idle_readiness
+    report_idle_daemon_state
     exit 1
   fi
   sleep 1
