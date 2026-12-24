@@ -7,12 +7,26 @@ on:
     paths:
       - ".github/workflows/native-sandbox-capability.yml"
   workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: Exact candidate package artifact ID (empty for capability only)
+        type: string
+        required: false
+      candidate_sha256:
+        description: Independently observed candidate DEB SHA-256
+        type: string
+        required: false
+      baseline_sha256:
+        description: Independently observed signed baseline DEB SHA-256
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   bubblewrap:
+    if: github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''
     name: Verify real unprivileged Bubblewrap namespaces on Ubuntu 26.04 VM
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -40,6 +54,7 @@ jobs:
           echo "PASS: real unprivileged Bwrap user, PID and mount sandbox"
 
   installed-session:
+    if: github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''
     name: Verify genuine login and systemd user activation prerequisites
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -125,3 +140,78 @@ jobs:
           session_pid=
           test "$(sudo -n cat "$home/receipt")" = passed
           echo "PASS: actual non-lingering login, user manager and systemd D-Bus activation capability"
+
+  installed-migration:
+    name: Verify installed 1.0.2 to 1.0.3 migration (virtual display)
+    if: github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Admit only an explicit development VM test
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+          BASELINE_SHA: ${{ inputs.baseline_sha256 }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$GITHUB_REF" == refs/heads/dev ]]
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ && "$CANDIDATE_SHA" =~ ^[a-f0-9]{64}$ && "$BASELINE_SHA" =~ ^[a-f0-9]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install isolated acceptance prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd xvfb xauth gnupg gpgv binutils desktop-file-utils
+      - name: Authenticate candidate artifact identity and source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+        run: |
+          set -Eeuo pipefail
+          root="$RUNNER_TEMP/rqs-installed-inputs"
+          mkdir -m 700 "$root"
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID")
+          jq -e --arg id "$ARTIFACT_ID" '.id == ($id|tonumber) and .name == "rquickshare-native-ubuntu-26.04" and .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 1073741824 and (.digest|test("^sha256:[a-f0-9]{64}$")) and .workflow_run.head_repository_id == .workflow_run.repository_id' <<< "$artifact" >/dev/null
+          run_id=$(jq -er '.workflow_run.id' <<< "$artifact")
+          head=$(jq -er '.workflow_run.head_sha | select(test("^[a-f0-9]{40}$"))' <<< "$artifact")
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
+          jq -e --arg head "$head" '.head_sha == $head and .head_branch == "dev" and .event == "workflow_dispatch" and .path == ".github/workflows/native-package-smoke.yml" and .status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null
+          git merge-base --is-ancestor "$head" HEAD
+          # Accept only test-infrastructure and documentation changes since the
+          # build. Every other source change requires a new candidate artifact.
+          git diff --quiet "$head" HEAD -- . ':!docs/RQUICKSHARE_TESTING.md' ':!AGENTS.md' ':!.github/workflows/native-sandbox-capability.yml' ':!scripts/ci-native-installed-migration.sh' ':!scripts/native_installed_candidate.py' ':!scripts/tests/test_native_installed_candidate.py' ':!scripts/tests/test_ci_workflow_policy.py'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$root/candidate.zip"
+          [[ $(stat -c %s "$root/candidate.zip") == "$(jq -er .size_in_bytes <<< "$artifact")" ]]
+          digest=$(jq -er '.digest | sub("^sha256:"; "")' <<< "$artifact")
+          python3 scripts/native_installed_candidate.py --archive "$root/candidate.zip" --output "$root/candidate" --archive-sha256 "$digest" --package-sha256 "$CANDIDATE_SHA"
+          rm -- "$root/candidate.zip"
+      - name: Authenticate baseline and execute exact isolated installed migration
+        shell: bash
+        env:
+          BASELINE_SHA: ${{ inputs.baseline_sha256 }}
+        run: |
+          set -Eeuo pipefail
+          root="$RUNNER_TEMP/rqs-installed-inputs"
+          python3 scripts/native_candidate_acquire.py --version 1.0.2-1 --output "$root/baseline"
+          baseline="$root/baseline/rquickshare-native_1.0.2-1_amd64.deb"
+          [[ $(sha256sum "$baseline" | cut -d' ' -f1) == "$BASELINE_SHA" ]]
+          bash scripts/ci-native-installed-migration.sh "$baseline" "$root/candidate/rquickshare-native_1.0.3-1_amd64.deb"
+      - name: Remove exact test input files
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$RUNNER_TEMP/rqs-installed-inputs"
+          if [[ -e "$root" ]]; then
+            [[ -d "$root" && ! -L "$root" && -O "$root" && $(realpath -e "$root") == "$root" ]]
+            rm -r -- "$root"
+            test ! -e "$root"
+          fi
