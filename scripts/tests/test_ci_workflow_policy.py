@@ -65,6 +65,29 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         runtime = (ROOT / 'scripts/requirements-r2.txt').read_text().lower()
         self.assertNotIn('pyyaml', runtime)
 
+    def test_installed_session_probe_is_hosted_only_and_requires_real_login_evidence(self):
+        doc = workflow('native-sandbox-capability.yml')
+        self.assertEqual(doc['permissions'], {'contents': 'read'})
+        jobs = doc['jobs']
+        self.assertEqual(set(jobs), {'bubblewrap', 'installed-session'})
+        native = jobs['installed-session']
+        self.assertEqual(native['runs-on'], 'ubuntu-26.04')
+        self.assertEqual(native['timeout-minutes'], '10')
+        self.assertNotIn('environment', native)
+        commands = '\n'.join(step['run'] for step in native['steps'])
+        for required in ('github-hosted', 'machinectl shell', 'show-session', 'show-user',
+                         '-p Linger --value', 'SystemdActivation', '--user --machine=',
+                         'timeout 30s', 'receipt', 'userdel'):
+            self.assertIn(required, commands)
+        for forbidden in ('enable-linger', 'dbus-run-session', 'dpkg -i', 'snap install',
+                          'rquickshare-native_', '${{ secrets.', 'continue-on-error'):
+            self.assertNotIn(forbidden, commands)
+        for step in native['steps']:
+            self.assertNotIn('continue-on-error', step)
+            subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
+        session = native['steps'][1]['run'].split("<<'SESSION'\n", 1)[1].split('\nSESSION\n', 1)[0]
+        subprocess.run(['bash', '-n'], input=session, text=True, check=True)
+
     def test_external_actions_are_pinned_to_full_commit_sha(self):
         files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
         self.assertTrue(files)

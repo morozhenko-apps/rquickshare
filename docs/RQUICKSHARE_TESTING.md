@@ -41,7 +41,7 @@ Use the exact candidate and actual supported desktop/peer versions. Preserve con
 | Desktop lifecycle | File-manager send, opt-in login startup, launcher/tray and controlled quit/restart preserve one service owner. |
 | Package lifecycle | Install, upgrade and removal for the supported platform resolve dependencies and preserve supported settings recovery. |
 
-Unavailable peers/platforms remain untested. Stop on concrete failure and diagnose the root cause. A preview or package build is not installed acceptance.
+Unavailable peers/platforms remain untested. Stop on concrete failure and diagnose the root cause. A preview or package build is not installed acceptance. The installed-upgrade runner must first prove a real, non-lingering login session, the session user manager and systemd activation on its user D-Bus. A credential-free synthetic login on a disposable hosted VM tests this capability without installing the application; it is not evidence that an installed upgrade or physical transfer succeeds.
 
 ## Native localization
 

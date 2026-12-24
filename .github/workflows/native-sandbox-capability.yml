@@ -1,6 +1,6 @@
 name: Native sandbox capability probe
 
-# One small credential-free OS/namespace probe; never triggers full package tests.
+# Credential-free capability probes; never trigger full package tests.
 on:
   push:
     branches: [dev]
@@ -38,3 +38,90 @@ jobs:
           # sudoed, disabled, retried or allowed to succeed after a bwrap failure.
           bwrap --die-with-parent --unshare-user --unshare-pid             --ro-bind / / --proc /proc --dev /dev -- /usr/bin/true
           echo "PASS: real unprivileged Bwrap user, PID and mount sandbox"
+
+  installed-session:
+    name: Verify genuine login and systemd user activation prerequisites
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Install disposable VM login prerequisites
+        run: |
+          set -euo pipefail
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd
+      - name: Verify a real isolated credential-free login
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Never run against a developer or shared machine or outside this VM.
+          test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          test "$(cat /proc/1/comm)" = systemd
+          systemctl is-active --quiet systemd-logind
+          scratch="$(mktemp -d /tmp/rqs-session.XXXXXXXX)"
+          account="rqs-ci-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+          home="$scratch/home"
+          created_uid=
+          session_pid=
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if [[ -n "$created_uid" ]]; then
+              if [[ "$(id -u "$account" 2>/dev/null)" = "$created_uid" ]]; then
+                sudo -n loginctl terminate-user "$account" >/dev/null 2>&1 || true
+                if [[ -n "$session_pid" ]]; then wait "$session_pid" || true; fi
+                sudo -n userdel "$account" || status=1
+              else
+                echo "Synthetic account identity changed; refusing cleanup" >&2
+                exit 1
+              fi
+            fi
+            if [[ -d "$scratch" && ! -L "$scratch" && "$(realpath -e "$scratch")" = "$scratch" && -O "$scratch" ]]; then
+              sudo -n rm -r -- "$scratch" || status=1
+              test ! -e "$scratch" || status=1
+            else
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          test -z "$(getent passwd "$account")"
+          chmod 0711 "$scratch"
+          sudo -n useradd --create-home --home-dir "$home" --shell /bin/bash "$account"
+          created_uid="$(id -u "$account")"
+          test "$created_uid" -ge 1000
+          sudo -n -u "$account" mkfifo -m 600 "$home/ready" "$home/release"
+          cat > "$scratch/session.sh" <<'SESSION'
+          #!/bin/bash
+          set -Eeuo pipefail
+          uid="$(id -u)"
+          test -n "${XDG_SESSION_ID:-}"
+          test "${XDG_RUNTIME_DIR:-}" = "/run/user/$uid"
+          test "$(loginctl show-session "$XDG_SESSION_ID" -p User --value)" = "$uid"
+          test "$(loginctl show-user "$uid" -p Linger --value)" = no
+          test -n "$(loginctl show-user "$uid" -p Sessions --value)"
+          test -S "$XDG_RUNTIME_DIR/bus"
+          busctl --user get-property org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus Features |
+            grep -q '"SystemdActivation"'
+          systemctl --user show --property=Version --value | grep -q .
+          printf 'ready\n' > "$HOME/ready"
+          IFS= read -r release < "$HOME/release"
+          test "$release" = done
+          printf 'passed\n' > "$HOME/receipt"
+          SESSION
+          chmod 0755 "$scratch/session.sh"
+          printf -v command 'sudo -n timeout 90s machinectl shell %q /bin/bash %q' "$account@.host" "$scratch/session.sh"
+          # machinectl shell creates a PAM/logind login, but its own exit code
+          # is not proof of the inner command's outcome. Use a session receipt.
+          script -q -e -c "$command" /dev/null </dev/null &
+          session_pid=$!
+          sudo -n timeout 30s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
+          test -n "$(loginctl show-user "$created_uid" -p Sessions --value)"
+          state="$(loginctl show-user "$created_uid" -p State --value)"
+          [[ "$state" = active || "$state" = online ]]
+          sudo -n systemctl --no-ask-password --user --machine="$account@.host" show --property=Version --value | grep -q .
+          sudo -n timeout 10s bash -c 'printf "done\n" > "$1"' _ "$home/release"
+          wait "$session_pid"
+          session_pid=
+          test "$(sudo -n cat "$home/receipt")" = passed
+          echo "PASS: actual non-lingering login, user manager and systemd D-Bus activation capability"
