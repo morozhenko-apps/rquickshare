@@ -49,7 +49,9 @@ elif [[ "$mode" == verify ]]; then
   # This is an unsigned local candidate in an isolated disposable root only.
   # Normal distribution dependency and repository signature enforcement is retained.
   ! rpm -q rquickshare-native >/dev/null 2>&1
-  dnf -y --setopt=localpkg_gpgcheck=0 --setopt=install_weak_deps=False install "$output/$package"
+  # The minimal Fedora image sets tsflags=nodocs. Exercise the full payload,
+  # including RPM %doc files, without changing global DNF policy.
+  dnf -y --setopt=tsflags= --setopt=localpkg_gpgcheck=0 --setopt=install_weak_deps=False install "$output/$package"
   python3 scripts/native_rpm.py verify-installed
   mkdir -m 700 "$work/home"
   export HOME="$work/home" XDG_CONFIG_HOME="$work/home/config" XDG_DATA_HOME="$work/home/data"
@@ -64,7 +66,7 @@ elif [[ "$mode" == verify ]]; then
   /usr/libexec/rquickshare-daemon --check | grep -F 'no service started'
   /usr/libexec/rquickshare-preview-helper --help | grep -F 'Requires Bubblewrap sandbox'
   test ! -e /etc/systemd/user/graphical-session.target.wants/rquickshare-desktop.service
-  dnf -y --setopt=localpkg_gpgcheck=0 reinstall "$output/$package"
+  dnf -y --setopt=tsflags= --setopt=localpkg_gpgcheck=0 reinstall "$output/$package"
   python3 scripts/native_rpm.py verify-installed
   dnf -y --setopt=clean_requirements_on_remove=False remove rquickshare-native
   ! rpm -q rquickshare-native >/dev/null 2>&1

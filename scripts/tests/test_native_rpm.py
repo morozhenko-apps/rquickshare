@@ -1,6 +1,7 @@
 """Fedora payload/readiness and source-only packaging contracts (no host install)."""
 from pathlib import Path
 import stat
+import shlex
 import sys
 import tempfile
 import unittest
@@ -86,6 +87,28 @@ class FedoraNativePayloadTests(unittest.TestCase):
         self.assertIn('Unexpected native debug sections', spec)
         self.assertIn('Requires:       glycin-loaders >= 2.1',spec)
         self.assertNotIn('@POST',spec)
+
+    def test_given_minimal_fedora_defaults_when_transaction_then_full_docs_required(self):
+        script = (rpm.ROOT / 'scripts/fedora_rpm_candidate.sh').read_text()
+        transactions = [shlex.split(line.strip()) for line in script.splitlines()
+                        if line.strip().startswith('dnf -y ') and '"$output/$package"' in line]
+        self.assertEqual(len(transactions), 2)
+        self.assertEqual({cmd[-2] for cmd in transactions}, {'install', 'reinstall'})
+        for cmd in transactions:
+            self.assertEqual([arg for arg in cmd if arg.startswith('--setopt=tsflags=')],
+                             ['--setopt=tsflags='])
+        doc = 'usr/share/doc/rquickshare-native/README.md'
+        self.assertIn(doc, rpm.FILES)
+        self.assertIn('%doc /usr/share/doc/%{name}/README.md', rpm.render_spec())
+        with tempfile.TemporaryDirectory() as temp:
+            stage, workers = self.fixture(Path(temp)); rpm.stage(stage, workers)
+            path = stage / doc
+            path.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, 'Unexpected RPM payload mode: ' + doc):
+                rpm.verify_tree(stage, installed=False)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing or unsafe RPM payload file: ' + doc):
+                rpm.verify_tree(stage, installed=False)
 
     def test_given_wrong_appstream_component_when_checked_then_refuse(self):
         with tempfile.TemporaryDirectory() as temp:
