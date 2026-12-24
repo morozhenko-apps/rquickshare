@@ -13,6 +13,10 @@ python3 scripts/native_deb.py build
 
 A build stages and checks artifacts without installing or enabling services. Do not run competing sharing services or use elevated privileges for the user-session daemon. Synthetic preview does not exercise actual sharing.
 
+## Desktop startup diagnostics
+
+The native worker checks the actual GTK display backend and Layer Shell support before connecting to sharing or tray services. A missing graphical display, a non-Wayland backend, and a Wayland compositor without Layer Shell produce distinct actionable stderr messages. Do not infer the available capabilities from a desktop name or environment variable. The launcher remains headless and uses the existing D-Bus activation path; when activation fails, inspect the package-owned desktop unit journal with `journalctl --user -u rquickshare-desktop.service -b`. Preview is a separate review mode, not a way to run sharing on an unsupported desktop. The supported platform definition remains unchanged.
+
 ## Distribution contract
 
 The native package is `rquickshare-native` and installs the canonical `rquickshare` application. Native version tags use `native/vMAJOR.MINOR.PATCH`, independently of retained upstream versions. The Debian revision is tracked in `native_desktop/packaging/release.toml`; never replace published version bytes. A reviewed protected source revision and separate owner approval are required before tagging or publication.

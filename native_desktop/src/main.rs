@@ -222,17 +222,49 @@ async fn close_controller(controller: Option<PanelController>) {
         let _ = controller.close().await;
     }
 }
+const WAYLAND_REQUIRED: &str = "A native Wayland display is required. Use a Wayland session and GTK Wayland backend, not X11 or XWayland.";
+const LAYER_SHELL_REQUIRED: &str = "This Wayland compositor does not support Layer Shell (zwlr_layer_shell_v1). Use a supported Wayland compositor, such as KDE Plasma Wayland.";
+
+fn display_unavailable(preview: bool) -> &'static str {
+    if preview {
+        "GTK display is unavailable"
+    } else {
+        "GTK display is unavailable. Start rQuickShare in an active Wayland session with Layer Shell."
+    }
+}
+
+/// Determine capability from the actual GTK display, not a reported desktop name
+/// or session environment. Preview requires a display but is not a sharing host.
+fn check_display_capabilities(
+    preview: bool,
+    display_type: Option<&str>,
+    layer_shell_supported: impl FnOnce() -> bool,
+) -> Result<(), &'static str> {
+    let display_type = display_type.ok_or_else(|| display_unavailable(preview))?;
+    if preview {
+        return Ok(());
+    }
+    if display_type != "GdkWaylandDisplay" {
+        return Err(WAYLAND_REQUIRED);
+    }
+    if !layer_shell_supported() {
+        return Err(LAYER_SHELL_REQUIRED);
+    }
+    Ok(())
+}
+
 fn run_gui(
     runtime: &tokio::runtime::Runtime,
     options: Options,
     process_stop: CancellationToken,
 ) -> Result<(bool, card_view::Drawer), &'static str> {
-    gtk::init().map_err(|_| "GTK display is unavailable")?;
-    if !options.preview && !gtk4_layer_shell::is_supported() {
-        return Err(
-            "This desktop does not support GTK4 Layer Shell. Use --preview only for review.",
-        );
-    }
+    gtk::init().map_err(|_| display_unavailable(options.preview))?;
+    let display = gtk::gdk::Display::default();
+    check_display_capabilities(
+        options.preview,
+        display.as_ref().map(|display| display.type_().name()),
+        gtk4_layer_shell::is_supported,
+    )?;
     let ingress = Arc::new(ingress::Ingress::new());
     let (controller, mut tray, desktop, guard) = if options.preview {
         (None, None, None, None)
@@ -587,6 +619,53 @@ fn session_address() -> Result<BusAddress, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn given_display_capabilities_when_starting_worker_then_only_wayland_layer_shell_is_admitted() {
+        for (display, layer_shell, expected) in [
+            (None, false, Err(display_unavailable(false))),
+            (Some("GdkX11Display"), false, Err(WAYLAND_REQUIRED)),
+            (Some("GdkX11Display"), true, Err(WAYLAND_REQUIRED)),
+            (Some("GdkBroadwayDisplay"), false, Err(WAYLAND_REQUIRED)),
+            (Some("unrecognized"), true, Err(WAYLAND_REQUIRED)),
+            (Some("GdkWaylandDisplay"), false, Err(LAYER_SHELL_REQUIRED)),
+            (Some("GdkWaylandDisplay"), true, Ok(())),
+        ] {
+            let calls = Cell::new(0);
+            let result = check_display_capabilities(false, display, || {
+                calls.set(calls.get() + 1);
+                layer_shell
+            });
+            assert_eq!(result, expected, "{display:?}, {layer_shell}");
+            assert_eq!(
+                calls.get(),
+                usize::from(display == Some("GdkWaylandDisplay"))
+            );
+        }
+        assert!(WAYLAND_REQUIRED.contains("X11"));
+        assert!(LAYER_SHELL_REQUIRED.contains("zwlr_layer_shell_v1"));
+    }
+
+    #[test]
+    fn given_preview_when_display_is_available_then_layer_shell_is_not_required() {
+        for display in [
+            None,
+            Some("GdkX11Display"),
+            Some("GdkWaylandDisplay"),
+            Some("GdkBroadwayDisplay"),
+        ] {
+            assert_eq!(
+                check_display_capabilities(true, display, || panic!(
+                    "Preview must not probe Layer Shell"
+                )),
+                if display.is_some() {
+                    Ok(())
+                } else {
+                    Err(display_unavailable(true))
+                }
+            );
+        }
+    }
+
     #[test]
     fn given_preview_arguments_when_parsed_then_review_is_explicit_and_paths_are_local() {
         // Arrange / Act / Assert

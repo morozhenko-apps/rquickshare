@@ -126,7 +126,7 @@ fn activation_message(kind: rqs_lib::service::activation::ActivationError) -> &'
     use rqs_lib::service::activation::ActivationError::*;
     match kind {
         Unsupported => "Native panel activation is unsupported. Check the installed D-Bus service.",
-        Unavailable => "Native panel unavailable. Check installation and session services.",
+        Unavailable => "Native panel unavailable. Check installation and session services; for startup diagnostics run: journalctl --user -u rquickshare-desktop.service -b",
         Protocol => "Native panel activation returned an invalid response. Check the session bus.",
         Cancelled => "Native panel activation cancelled.",
     }
@@ -413,6 +413,14 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn given_failed_panel_activation_when_reported_then_include_worker_journal_hint() {
+        use rqs_lib::service::activation::ActivationError;
+        assert!(activation_message(ActivationError::Unavailable)
+            .contains("journalctl --user -u rquickshare-desktop.service -b"));
+        assert!(!activation_message(ActivationError::Unsupported).contains("journalctl"));
+    }
+
     #[tokio::test]
     async fn given_missing_or_current_gui_when_activated_then_no_child_is_spawned_and_manual_open_reuses_the_owner(
     ) {
