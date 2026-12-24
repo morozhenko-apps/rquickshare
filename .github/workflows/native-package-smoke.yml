@@ -162,8 +162,8 @@ jobs:
             --volume "$FEDORA_WORK/out:/output" \
             -e RQS_FEDORA_CANDIDATE=1 -e SOURCE_DATE_EPOCH -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" \
             "$FEDORA_IMAGE" bash -Eeuo pipefail -c '
-              dnf -y install cargo rust gcc gcc-c++ make pkgconf-pkg-config protobuf-compiler dbus-devel systemd-devel gtk4-devel gtk4-layer-shell-devel fontconfig-devel libseccomp-devel python3 desktop-file-utils appstream rpm-build rpm2cpio cpio git tar gzip shadow-utils util-linux findutils diffutils
-              groupadd -g "$BUILD_GID" candidate
+              dnf -y install cargo rust gcc gcc-c++ make pkgconf-pkg-config protobuf-compiler dbus-devel systemd-devel gtk4-devel gtk4-layer-shell-devel fontconfig-devel libseccomp-devel python3 desktop-file-utils appstream rpm-build redhat-rpm-config cpio git tar gzip shadow-utils util-linux findutils diffutils
+              if ! getent group "$BUILD_GID" >/dev/null; then groupadd -g "$BUILD_GID" candidate; fi
               useradd -m -u "$BUILD_UID" -g "$BUILD_GID" candidate
               scratch=$(mktemp -d); tar -xf /input/source.tar -C "$scratch" scripts/fedora_rpm_candidate.sh
               chmod 755 "$scratch" "$scratch/scripts"

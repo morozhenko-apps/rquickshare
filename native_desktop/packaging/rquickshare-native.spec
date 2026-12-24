@@ -6,6 +6,7 @@ License:        GPL-3.0-only
 URL:            https://github.com/morozhenko-apps/rquickshare
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
+BuildRequires:  redhat-rpm-config
 BuildRequires:  cargo
 BuildRequires:  rust >= 1.93
 BuildRequires:  gcc
