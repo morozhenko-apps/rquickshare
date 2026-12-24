@@ -103,6 +103,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         commands = '\n'.join(step.get('run', '') for step in job['steps'])
         for expected in ('github-hosted', 'refs/heads/dev', 'git merge-base --is-ancestor', 'git diff --quiet',
                          'native-package-smoke.yml', '--package-sha256', '.workflow_run.head_repository_id',
+                         'kwin-wayland plasma-workspace kded6 wayland-utils',
                          'native_installed_candidate.py', 'native_candidate_acquire.py --version 1.0.2-1',
                          'ci-native-installed-migration.sh', 'BASELINE_SHA'):
             self.assertIn(expected, commands)
@@ -116,12 +117,14 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         subprocess.run(['bash', '-n', str(script)], check=True)
         session = source.split("<<'SESSION'\n", 1)[1].split('\nSESSION\n', 1)[0]
         subprocess.run(['bash', '-n'], input=session, text=True, check=True)
-        for expected in ('GITHUB_ACTIONS', 'github-hosted', 'machinectl shell', 'xvfb-run', 'SystemdActivation',
+        for expected in ('GITHUB_ACTIONS', 'github-hosted', 'machinectl shell', 'kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'SystemdActivation',
+                         'GDK_BACKEND=wayland', 'org.kde.kded6 loadModule', 'GetConnectionUnixUser',
+                         'org.kde.StatusNotifierWatcher', 'dbus-update-activation-environment --systemd',
                          'StartServiceByName', 'NameHasOwner', 'GetConnectionUnixProcessID',
                          'MainPID', 'FragmentPath', 'DropInPaths', 'ready-v1.sha256', 'UnitFileState',
                          'apt-get install', 'dpkg --purge', 'receipt'):
             self.assertIn(expected, source)
-        for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9'):
+        for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
 
     def test_external_actions_are_pinned_to_full_commit_sha(self):
