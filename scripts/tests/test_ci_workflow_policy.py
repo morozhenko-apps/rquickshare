@@ -91,7 +91,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
     def test_installed_migration_is_manual_hosted_exact_and_has_no_release_permissions(self):
         doc = workflow('native-sandbox-capability.yml')
         jobs = doc['jobs']
-        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'artifact_id', 'candidate_sha256', 'baseline_sha256', 'watcher_only'})
+        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'artifact_id', 'candidate_sha256', 'baseline_sha256', 'watcher_only', 'watcher_launch'})
         job = jobs['installed-migration']
         self.assertEqual(job['if'], "github.event_name == 'workflow_dispatch' && inputs.artifact_id != '' && !inputs.watcher_only")
         self.assertEqual(jobs['bubblewrap']['if'], "github.event_name != 'workflow_dispatch' || (inputs.artifact_id == '' && !inputs.watcher_only)")
@@ -99,13 +99,20 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         watcher = doc['on']['workflow_dispatch']['inputs']['watcher_only']
         self.assertEqual(watcher['type'], 'boolean')
         self.assertEqual(watcher['default'], 'false')
+        launch = doc['on']['workflow_dispatch']['inputs']['watcher_launch']
+        self.assertEqual(launch['type'], 'choice')
+        self.assertEqual(launch['default'], 'activation')
+        self.assertEqual(launch['options'], ['activation', 'supervised'])
         commands = '\n'.join(step['run'] for step in jobs['installed-session']['steps'])
         for marker in ('kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'StartServiceByName org.kde.kded6',
                        'watcher-probe=activation-confirmed', 'activation-timeout', 'service-missing',
                        'service-launch-failed', 'unexpected-activation-reply', 'timeout 160s',
                        'gdbus call --session', 'Spawn.ExecFailed', 'child-exited',
                        'watcher-probe=watcher-confirmed', 'GetConnectionUnixUser',
-                       'ProtocolVersion', 'finish_watcher', 'qt-display-unavailable'):
+                       'ProtocolVersion', 'finish_watcher', 'qt-display-unavailable',
+                       'qpa-dependencies-confirmed', 'QT_DEBUG_PLUGINS=1 kded6',
+                       'GetConnectionUnixProcessID s org.kde.kded6',
+                       'supervised-start-confirmed'):
             self.assertIn(marker, commands)
         self.assertNotIn('echo "$reply"', commands)
         self.assertEqual(job['runs-on'], 'ubuntu-26.04')
