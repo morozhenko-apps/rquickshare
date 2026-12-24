@@ -24,6 +24,34 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.preflight = workflow('lint.yml')
         self.gtk = workflow('native-gtk-ui.yml')
 
+    def test_native_candidate_transport_is_manual_bounded_and_contains_no_duplicate_package(self):
+        doc = workflow('native-package-smoke.yml')
+        self.assertEqual(set(doc['on']), {'workflow_dispatch'})
+        self.assertEqual(doc['permissions'], {'contents': 'read'})
+        job = doc['jobs']['native_debian']
+        self.assertEqual(job['runs-on'], 'ubuntu-26.04')
+        self.assertEqual(job['timeout-minutes'], '110')
+        self.assertNotIn('environment', job)
+        checkout = next(step for step in job['steps'] if step.get('uses', '').startswith('actions/checkout@'))
+        self.assertEqual(checkout['with']['persist-credentials'], 'false')
+        cache = next(step for step in job['steps'] if step.get('uses', '').startswith('Swatinem/rust-cache@'))
+        self.assertEqual(cache['with']['save-if'], "${{ github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' }}")
+        artifacts = [step['with'] for step in job['steps'] if step.get('uses', '').startswith('actions/upload-artifact@')]
+        self.assertEqual(len(artifacts), 2)
+        for artifact in artifacts:
+            self.assertEqual(artifact['retention-days'], '1')
+            self.assertEqual(artifact['if-no-files-found'], 'error')
+        self.assertEqual(artifacts[0]['path'].splitlines(), [
+            '${{ runner.temp }}/native-packages/rquickshare-native_*_amd64.deb',
+            '${{ runner.temp }}/native-packages/rquickshare-native_*_amd64.deb.sha256',
+        ])
+        self.assertEqual(artifacts[1]['path'].splitlines(), [
+            '${{ runner.temp }}/native-apt-unsigned/linux/Packages',
+            '${{ runner.temp }}/native-apt-unsigned/linux/Packages.gz',
+            '${{ runner.temp }}/native-apt-unsigned/linux/Release',
+        ])
+        self.assertNotIn('${{ secrets.', str(job))
+
     def test_external_actions_are_pinned_to_full_commit_sha(self):
         files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
         self.assertTrue(files)
