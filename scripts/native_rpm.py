@@ -98,11 +98,13 @@ def verify_tree(root, *, installed):
     hashes = {}
     for name, (source, mode) in FILES.items():
         p = root / name
-        require(p.is_file() and not p.is_symlink() and stat.S_IMODE(p.stat().st_mode) == mode, "Unexpected payload file or mode")
+        require(p.is_file() and not p.is_symlink(), f"Missing or unsafe RPM payload file: {name}")
+        info = p.stat()
+        require(stat.S_IMODE(info.st_mode) == mode, f"Unexpected RPM payload mode: {name}")
         if installed:
-            require(p.stat().st_uid == 0 and p.stat().st_gid == 0, "Non-root RPM payload")
+            require(info.st_uid == 0 and info.st_gid == 0, f"Non-root RPM payload: {name}")
         if source is not None:
-            require(p.read_bytes() == source.read_bytes(), "Packaged asset mismatch")
+            require(p.read_bytes() == source.read_bytes(), f"Packaged asset mismatch: {name}")
         elif name in WORKERS:
             with p.open("rb") as stream:
                 deb.validate_elf(stream.read(64), "amd64")
