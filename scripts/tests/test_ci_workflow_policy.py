@@ -52,6 +52,19 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         ])
         self.assertNotIn('${{ secrets.', str(job))
 
+    def test_candidate_contract_tests_use_the_complete_pinned_ci_environment(self):
+        steps = workflow('native-package-smoke.yml')['jobs']['native_debian']['steps']
+        commands = '\n'.join(step.get('run', '') for step in steps)
+        python = '"$RUNNER_TEMP/native-publication-python/bin/python"'
+        self.assertIn(python + ' -m pip install -r scripts/requirements-ci.txt', commands)
+        self.assertNotIn(python + ' -m pip install -r scripts/requirements-r2.txt', commands)
+        self.assertIn(python + " -m unittest discover -s scripts/tests -p 'test_native_*.py'", commands)
+        ci = (ROOT / 'scripts/requirements-ci.txt').read_text().splitlines()
+        self.assertIn('-r requirements-r2.txt', ci)
+        self.assertIn('PyYAML==6.0.3', ci)
+        runtime = (ROOT / 'scripts/requirements-r2.txt').read_text().lower()
+        self.assertNotIn('pyyaml', runtime)
+
     def test_external_actions_are_pinned_to_full_commit_sha(self):
         files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
         self.assertTrue(files)
