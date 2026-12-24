@@ -56,6 +56,34 @@ The running session uses its existing authenticated idle-restart operation and p
 The implementation must establish a session-owned admission and quiescence boundary before replacing running processes. If quiescence or ownership cannot be established, defer rather than force termination. Preserve settings and login preferences; do not replay transfers. Verify idle and busy upgrades from the previous installed package, concurrent launches, interrupted transitions and eventual replacement of both stale executables. Rollback must preserve the existing no-automatic-start package behavior and must not require terminating active transfers. This is the required design boundary, not evidence that automatic upgrade coordination is implemented.
 
 
+## Fedora 45 KDE Wayland candidate
+
+The Fedora qualification is a separate Linux package target, not a change to the
+currently published Ubuntu DEB or the stage-0 release gate. Build x86_64 on the
+verified Fedora 45 ABI from the locked core and native GTK source. Produce an
+RPM and a corresponding source RPM from a frozen source archive including the
+locked Cargo vendor tree; the RPM build itself is offline. Retain the existing
+application, executable, D-Bus, systemd user-unit and Dolphin identities. Use
+Fedora package dependencies, automatic ELF dependency discovery, GPL attribution
+and one accurate AppStream component. No competing owner or new updater.
+
+The RPM must publish the same two-worker readiness receipt after the transaction
+has installed both exact bytes, without starting, enabling, stopping or enumerating
+user services. Clear only the owned receipt on final erase; do not carry the
+Debian-only 1.0.2-1 migration exception into the RPM. Preserve the existing
+session-owned idle transition, consent and active-transfer safety. The RPM release
+suffix is channel-specific; the readiness generation uses the existing canonical
+application version and numeric revision. Do not mix package generations or weaken
+sandboxing, broker ownership or SELinux. Source-package and RPM payload, mode,
+identity, dependencies, receipt, real install/reinstall/purge and offline loader
+checks precede KDE Wayland/Layer Shell, tray, D-Bus, Dolphin, Bubblewrap/Glycin and
+peer acceptance in an isolated Fedora desktop. Actual upgrade to a distinct
+future released RPM requires its own evidence. The first candidate workflow is
+manual and nonpublishing, with no secrets or provider mutation. Add public Fedora
+support and COPR publication only after the required native and release gates.
+Rollback removes the independent candidate tooling without changing DEB assets or
+the established release path. See [#103](https://github.com/morozhenko-apps/rquickshare/issues/103).
+
 ## Platform delivery after Linux stabilization
 
 Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release contract](RELEASE_CONTRACT.md). Keep new targets disabled for the current release. Introduce target checks only with the corresponding implementation and approved build capacity. Keep Linux defaults unchanged.
