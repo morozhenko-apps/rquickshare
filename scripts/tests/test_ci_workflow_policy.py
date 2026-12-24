@@ -91,11 +91,20 @@ class CIWorkflowPolicyTests(unittest.TestCase):
     def test_installed_migration_is_manual_hosted_exact_and_has_no_release_permissions(self):
         doc = workflow('native-sandbox-capability.yml')
         jobs = doc['jobs']
-        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'artifact_id', 'candidate_sha256', 'baseline_sha256'})
+        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'artifact_id', 'candidate_sha256', 'baseline_sha256', 'watcher_only'})
         job = jobs['installed-migration']
-        self.assertEqual(job['if'], "github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''")
-        for probe in ('bubblewrap', 'installed-session'):
-            self.assertEqual(jobs[probe]['if'], "github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''")
+        self.assertEqual(job['if'], "github.event_name == 'workflow_dispatch' && inputs.artifact_id != '' && !inputs.watcher_only")
+        self.assertEqual(jobs['bubblewrap']['if'], "github.event_name != 'workflow_dispatch' || (inputs.artifact_id == '' && !inputs.watcher_only)")
+        self.assertEqual(jobs['installed-session']['if'], "github.event_name != 'workflow_dispatch' || inputs.artifact_id == '' || inputs.watcher_only")
+        watcher = doc['on']['workflow_dispatch']['inputs']['watcher_only']
+        self.assertEqual(watcher['type'], 'boolean')
+        self.assertEqual(watcher['default'], 'false')
+        commands = '\n'.join(step['run'] for step in jobs['installed-session']['steps'])
+        for marker in ('kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'StartServiceByName su org.kde.kded6',
+                       'watcher-probe=activation-confirmed', 'activation-timeout', 'service-missing',
+                       'service-launch-failed', 'unexpected-activation-reply', 'timeout 120s'):
+            self.assertIn(marker, commands)
+        self.assertNotIn('echo "$reply"', commands)
         self.assertEqual(job['runs-on'], 'ubuntu-26.04')
         self.assertEqual(job['timeout-minutes'], '25')
         self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read'})
