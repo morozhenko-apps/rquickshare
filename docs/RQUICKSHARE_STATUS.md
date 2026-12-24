@@ -10,6 +10,10 @@ The latest verified native Linux tag is `native/v1.0.2`. The development candida
 - [#8: Bluetooth-to-Wi-Fi transfer upgrade](https://github.com/morozhenko-apps/rquickshare/issues/8) remains subject to session admission and intended-peer verification.
 - [#16: Verified device grouping](https://github.com/morozhenko-apps/rquickshare/issues/16) requires authenticated route equivalence. Keep unverified routes separate.
 
+## Fedora qualification
+
+[#103](https://github.com/morozhenko-apps/rquickshare/issues/103) is a separately scoped Fedora 45 x86_64 KDE Wayland RPM candidate. It does not promote 1.0.3, invalidate the accepted DEB evidence or advance Windows/macOS portability. The published support matrix remains Ubuntu-only until the Fedora native desktop, package and release checks pass.
+
 ## Platform rollout
 
 Only stage 0 is active. Complete the Linux release before starting portability work. Advance one stage at a time with a scoped change, the [architecture boundaries](RQUICKSHARE_ARCHITECTURE.md#portable-service-design), [acceptance matrix](RQUICKSHARE_TESTING.md#platform-rollout-acceptance) and [delivery rules](RQUICKSHARE_OPERATIONS.md#platform-delivery-after-linux-stabilization). Stages describe dependencies, not release dates or authorization to publish.
