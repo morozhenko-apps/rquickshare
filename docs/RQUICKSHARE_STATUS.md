@@ -2,7 +2,7 @@
 
 ## Published and candidate versions
 
-The latest verified native Linux tag is `native/v1.0.2`. The current priority is the Linux 1.0.3 upgrade and release. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
+The latest verified native Linux tag is `native/v1.0.2`. The development candidate is 1.0.3-1; it is not a published release. The current priority is the Linux upgrade and release, subject to installed acceptance and separate publication approval. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
 
 ## Known limitations
 
