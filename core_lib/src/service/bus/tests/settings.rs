@@ -69,6 +69,72 @@ async fn deadline(test: impl Future<Output = ()>) {
 }
 
 #[tokio::test]
+async fn given_unreadable_settings_when_idle_package_replacement_then_only_verified_generation_can_restart_recovery_owner(
+) {
+    deadline(async {
+        use crate::service::upgrade_ready::ReplacementMonitor;
+        for (verified, closed) in [(false, false), (true, true), (true, false)] {
+            // Arrange: real invalid storage; no settings write or network start.
+            let private = PrivateBus::new();
+            let directory = tempfile::tempdir().unwrap();
+            let native = directory.path().join("native");
+            let original = b"not a settings directory";
+            std::fs::write(&native, original).unwrap();
+            let store = Store::new(native.clone(), directory.path().join("legacy"));
+            let initial = store.load();
+            assert!(initial.is_err());
+            let mut bus = SelectionBus::connect(private.socket().await).await.unwrap();
+            bus.set_settings(store, initial, 123, false, -1).unwrap();
+            let (sender, receiver) = tokio::sync::watch::channel(verified);
+            let _sender = if closed {
+                drop(sender);
+                None
+            } else {
+                Some(sender)
+            };
+            // Initial watch value models the last independently verified package
+            // receipt. No update is sent, so the daemon-only LaunchGuard path
+            // cannot touch the host's runtime directory in this test.
+            bus.set_upgrade_monitor(Some(ReplacementMonitor::from_test_receiver(receiver)));
+            let stop = CancellationToken::new();
+            let end = stop.clone();
+            let server = tokio::spawn(async move {
+                let mut runtime =
+                    NativeRuntime::configuration_only(123, Limits::default()).unwrap();
+                let outcome = bus.run(&mut runtime, end).await;
+                (outcome, bus.restart_requested())
+            });
+            let mut client = NativeClient::connect(private.socket().await).await.unwrap();
+            let before = client.read_settings().await.unwrap();
+            assert!(before.available);
+            assert!(!before.configured);
+            assert!(!before.running);
+            assert_eq!(before.error, 1);
+            assert_eq!(
+                client.read_state().await.unwrap().lifecycle,
+                Lifecycle::Stopped
+            );
+
+            // Act / Assert: ordinary settings restart stays blocked; a live,
+            // verified replacement admits the existing authenticated operation.
+            let restart = client.restart_service().await;
+            let allowed = verified && !closed;
+            if allowed {
+                assert_eq!(restart, Ok(()));
+            } else {
+                assert_eq!(restart, Err(ClientError::Rejected(Error::Busy)));
+                assert_eq!(client.read_settings().await.unwrap(), before);
+                stop.cancel();
+            }
+            client.close().await.unwrap();
+            assert_eq!(server.await.unwrap(), (Ok(()), allowed));
+            assert_eq!(std::fs::read(&native).unwrap(), original);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn given_name_save_waiting_for_consumers_when_other_client_reads_then_bus_progresses_until_exact_apply(
 ) {
     deadline(async {

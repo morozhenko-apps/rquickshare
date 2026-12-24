@@ -164,6 +164,21 @@ impl ReplacementMonitor {
         }
     }
 
+    /// The latest completed verification is usable only while its owner is alive.
+    /// Both workers recheck the package before executing its installed binary.
+    pub(super) fn replacement_ready(&self) -> bool {
+        self.updates.has_changed().is_ok() && *self.updates.borrow()
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_test_receiver(updates: tokio::sync::watch::Receiver<bool>) -> Self {
+        Self {
+            updates,
+            stop: tokio_util::sync::CancellationToken::new(),
+            worker: None,
+        }
+    }
+
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
         self.updates.clone()
     }
