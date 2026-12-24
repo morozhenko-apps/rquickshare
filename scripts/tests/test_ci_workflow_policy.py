@@ -69,7 +69,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         doc = workflow('native-sandbox-capability.yml')
         self.assertEqual(doc['permissions'], {'contents': 'read'})
         jobs = doc['jobs']
-        self.assertEqual(set(jobs), {'bubblewrap', 'installed-session'})
+        self.assertEqual(set(jobs), {'bubblewrap', 'installed-session', 'installed-migration'})
         native = jobs['installed-session']
         self.assertEqual(native['runs-on'], 'ubuntu-26.04')
         self.assertEqual(native['timeout-minutes'], '10')
@@ -87,6 +87,42 @@ class CIWorkflowPolicyTests(unittest.TestCase):
             subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
         session = native['steps'][1]['run'].split("<<'SESSION'\n", 1)[1].split('\nSESSION\n', 1)[0]
         subprocess.run(['bash', '-n'], input=session, text=True, check=True)
+
+    def test_installed_migration_is_manual_hosted_exact_and_has_no_release_permissions(self):
+        doc = workflow('native-sandbox-capability.yml')
+        jobs = doc['jobs']
+        self.assertEqual(set(doc['on']['workflow_dispatch']['inputs']), {'artifact_id', 'candidate_sha256', 'baseline_sha256'})
+        job = jobs['installed-migration']
+        self.assertEqual(job['if'], "github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''")
+        for probe in ('bubblewrap', 'installed-session'):
+            self.assertEqual(jobs[probe]['if'], "github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''")
+        self.assertEqual(job['runs-on'], 'ubuntu-26.04')
+        self.assertEqual(job['timeout-minutes'], '25')
+        self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertNotIn('environment', job)
+        commands = '\n'.join(step.get('run', '') for step in job['steps'])
+        for expected in ('github-hosted', 'refs/heads/dev', 'git merge-base --is-ancestor', 'git diff --quiet',
+                         'native-package-smoke.yml', '--package-sha256', '.workflow_run.head_repository_id',
+                         'native_installed_candidate.py', 'native_candidate_acquire.py --version 1.0.2-1',
+                         'ci-native-installed-migration.sh', 'BASELINE_SHA'):
+            self.assertIn(expected, commands)
+        self.assertNotIn('${{ secrets.', str(job))
+        self.assertNotIn('continue-on-error', str(job))
+        for step in job['steps']:
+            if step.get('run'):
+                subprocess.run(['bash', '-n'], input=step['run'], text=True, check=True)
+        script = ROOT / 'scripts/ci-native-installed-migration.sh'
+        source = script.read_text()
+        subprocess.run(['bash', '-n', str(script)], check=True)
+        session = source.split("<<'SESSION'\n", 1)[1].split('\nSESSION\n', 1)[0]
+        subprocess.run(['bash', '-n'], input=session, text=True, check=True)
+        for expected in ('GITHUB_ACTIONS', 'github-hosted', 'machinectl shell', 'xvfb-run', 'SystemdActivation',
+                         'StartServiceByName', 'NameHasOwner', 'GetConnectionUnixProcessID',
+                         'MainPID', 'FragmentPath', 'DropInPaths', 'ready-v1.sha256', 'UnitFileState',
+                         'apt-get install', 'dpkg --purge', 'receipt'):
+            self.assertIn(expected, source)
+        for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9'):
+            self.assertNotIn(forbidden, source)
 
     def test_external_actions_are_pinned_to_full_commit_sha(self):
         files = sorted((ROOT / '.github/workflows').glob('*.y*ml'))
