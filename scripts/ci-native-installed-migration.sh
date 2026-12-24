@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exact package migration in a fresh GitHub-hosted login and virtual display.
+# Exact package migration in a fresh GitHub-hosted login and virtual KDE Wayland output.
 set -Eeuo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_REF:-} == refs/heads/dev ]]
 source /etc/os-release
@@ -23,7 +23,15 @@ created_uid= session_pid= install_started= phase=setup
 cleanup() {
   status=$?
   trap - EXIT
-  if [[ $status != 0 ]]; then echo "FAIL: installed migration phase $phase" >&2; fi
+  if [[ $status != 0 ]]; then
+    echo "FAIL: installed migration phase $phase" >&2
+    if [[ -n $created_uid && $(id -u "$account" 2>/dev/null) == "$created_uid" ]] &&
+       sudo -n -u "$account" test -f "$home/session-diagnostic" &&
+       ! sudo -n -u "$account" test -L "$home/session-diagnostic"; then
+      # Print only fixed phase names and allowlisted unit/result fields.
+      sudo -n -u "$account" grep -E '^(session-phase=(login|wayland|watcher|baseline-activation|cold-activation|shutdown)|rquickshare-(desktop|daemon)\.service|ActiveState=[a-z-]+|SubState=[a-z-]+|Result=[a-z-]+|ExecMainStatus=[0-9]+|known-error=(unsupported-layer-shell|display-unavailable|tray-unavailable|privacy-state-unavailable))$' "$home/session-diagnostic" | head -24 || true
+    fi
+  fi
   if [[ -n $created_uid ]]; then
     if [[ $(id -u "$account" 2>/dev/null) != "$created_uid" ]]; then
       echo 'Synthetic account identity changed; refusing cleanup' >&2; exit 1
@@ -60,21 +68,77 @@ cat > "$scratch/session.sh" <<'SESSION'
 #!/bin/bash
 set -Eeuo pipefail
 uid=$(id -u)
+session_phase=login
+kwin_pid=
+finish_session() {
+  status=$?
+  trap - EXIT
+  if [[ $status != 0 ]]; then
+    {
+      printf 'session-phase=%s\n' "$session_phase"
+      for unit in rquickshare-desktop.service rquickshare-daemon.service; do
+        printf '%s\n' "$unit"
+        systemctl --user show "$unit" -p ActiveState -p SubState -p Result -p ExecMainStatus 2>/dev/null || true
+      done
+      # No raw service logs, machine IDs, private data or display paths.
+      journal=$(journalctl --user -u rquickshare-desktop.service -n 40 --no-pager -o cat 2>/dev/null || true)
+      if [[ $journal == *'This desktop does not support GTK4 Layer Shell'* ]]; then echo 'known-error=unsupported-layer-shell'; fi
+      if [[ $journal == *'GTK display is unavailable'* ]]; then echo 'known-error=display-unavailable'; fi
+      if [[ $journal == *'KDE tray watcher unavailable or changed'* ]]; then echo 'known-error=tray-unavailable'; fi
+      if [[ $journal == *'Cannot observe desktop privacy state'* ]]; then echo 'known-error=privacy-state-unavailable'; fi
+    } > "$HOME/session-diagnostic"
+    timeout 5s bash -c 'printf "failed\n" > "$1"' _ "$HOME/ready" || true
+  fi
+  # KWin is owned by this shell in the synthetic login. Do not target any
+  # other process; root cleanup also terminates this exact disposable account.
+  if [[ -n $kwin_pid ]] && jobs -pr | grep -Fxq "$kwin_pid"; then
+    kill -TERM "$kwin_pid" || true
+    wait "$kwin_pid" || true
+  fi
+  exit "$status"
+}
+trap finish_session EXIT
 [[ -n ${XDG_SESSION_ID:-} && ${XDG_RUNTIME_DIR:-} == "/run/user/$uid" ]]
 [[ $(loginctl show-session "$XDG_SESSION_ID" -p User --value) == "$uid" ]]
 [[ $(loginctl show-user "$uid" -p Linger --value) == no && -n $(loginctl show-user "$uid" -p Sessions --value) ]]
 test -S "$XDG_RUNTIME_DIR/bus"
 busctl --user get-property org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus Features | grep -q '"SystemdActivation"'
-export GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo
-systemctl --user import-environment DISPLAY XAUTHORITY GTK_A11Y GDK_BACKEND GSK_RENDERER
+# Both the published baseline and candidate require a real Wayland Layer
+# Shell compositor and same-user KDE tray watcher. Xvfb cannot provide them.
+session_phase=wayland
+unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
+export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1
+kwin_wayland --virtual --socket rqs-acceptance --width 1024 --height 768 > "$HOME/kwin.log" 2>&1 &
+kwin_pid=$!
+export WAYLAND_DISPLAY=rqs-acceptance
+export GTK_A11Y=none GDK_BACKEND=wayland GSK_RENDERER=cairo QT_QPA_PLATFORM=wayland
+deadline=$((SECONDS + 45))
+while ! [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; do
+  kill -0 "$kwin_pid" 2>/dev/null && [[ $SECONDS -lt $deadline ]] || exit 1
+  sleep 1
+done
+protocols=$(timeout 10s wayland-info)
+[[ $protocols == *"'zwlr_layer_shell_v1'"* ]]
+# Export only the necessary display settings to the real broker and manager.
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
+session_phase=watcher
+timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.kde.kded6 0 | grep -Eq '^u [12]$'
+modules=$(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadedModules)
+if [[ $modules != *'"statusnotifierwatcher"'* ]]; then
+  [[ $(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s statusnotifierwatcher) == 'b true' ]]
+fi
+[[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]]
+[[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]]
 activate() {
   timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.morozhenko_apps.RQuickShare.Desktop 0 | grep -Eq '^u [12]$'
   timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su io.github.morozhenko_apps.RQuickShare 0 | grep -Eq '^u [12]$'
 }
+session_phase=baseline-activation
 activate
 printf 'baseline\n' > "$HOME/ready"
 IFS= read -r command < "$HOME/release"
 [[ $command == cold ]]
+session_phase=cold-activation
 # Stop only the two installed workers in this fresh login. The broker must
 # again activate them; never start the units directly to make the gate pass.
 timeout 30s systemctl --user stop rquickshare-desktop.service rquickshare-daemon.service
@@ -88,14 +152,15 @@ activate
 printf 'cold\n' > "$HOME/ready"
 IFS= read -r command < "$HOME/release"
 [[ $command == done ]]
+session_phase=shutdown
 timeout 30s systemctl --user stop rquickshare-desktop.service rquickshare-daemon.service
 printf 'passed\n' > "$HOME/receipt"
 SESSION
 chmod 0755 "$scratch/session.sh"
-printf -v command 'sudo -n timeout 480s machinectl shell %q /usr/bin/xvfb-run -a /bin/bash %q' "$account@.host" "$scratch/session.sh"
-script -q -e -c "$command" /dev/null </dev/null &
+printf -v command 'sudo -n timeout 480s machinectl shell %q /bin/bash %q' "$account@.host" "$scratch/session.sh"
+script -q -e -c "$command" /dev/null </dev/null >/dev/null 2>&1 &
 session_pid=$!
-read_phase() { sudo -n timeout 90s bash -c 'IFS= read -r received < "$1"; [[ $received == "$2" ]]' _ "$home/ready" "$1"; }
+read_phase() { sudo -n timeout 150s bash -c 'IFS= read -r received < "$1"; [[ $received == "$2" ]]' _ "$home/ready" "$1"; }
 release_phase() { sudo -n timeout 10s bash -c 'printf "%s\n" "$2" > "$1"' _ "$home/release" "$1"; }
 manager() { sudo -n systemctl --no-ask-password --user --machine="$account@.host" "$@"; }
 broker() { sudo -n -u "$account" env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$created_uid/bus" busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus "$@"; }
@@ -152,5 +217,5 @@ release_phase done
 wait "$session_pid"
 session_pid=
 [[ $(sudo -n cat "$home/receipt") == passed ]]
-echo 'PASS: cold D-Bus activation of both installed candidate workers (virtual display)'
+echo 'PASS: cold D-Bus activation of both installed candidate workers (virtual Wayland output)'
 phase=cleanup

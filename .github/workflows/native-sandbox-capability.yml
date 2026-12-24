@@ -142,7 +142,7 @@ jobs:
           echo "PASS: actual non-lingering login, user manager and systemd D-Bus activation capability"
 
   installed-migration:
-    name: Verify installed 1.0.2 to 1.0.3 migration (virtual display)
+    name: Verify installed 1.0.2 to 1.0.3 migration (virtual Wayland output)
     if: github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 25
@@ -167,7 +167,7 @@ jobs:
       - name: Install isolated acceptance prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd xvfb xauth gnupg gpgv binutils desktop-file-utils
+          sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd kwin-wayland plasma-workspace kded6 wayland-utils gnupg gpgv binutils desktop-file-utils
       - name: Authenticate candidate artifact identity and source
         shell: bash
         env:
