@@ -154,6 +154,35 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
 
+    def test_given_user_manager_environment_when_verified_then_require_exact_runtime_and_bus_values(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        probe = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])
+        for text_source in (source, probe):
+            helper = 'verify_activation_manager_environment() {' + text_source.split('verify_activation_manager_environment() {', 1)[1].split('prepare_activation_environment() {', 1)[0].rstrip()
+            preparation = 'prepare_activation_environment() {' + text_source.split('prepare_activation_environment() {', 1)[1].split('prepare_activation_environment "$uid"', 1)[0]
+            self.assertIn('[[ $runtime_owner == "$uid:700" ]] || return 1', preparation)
+            self.assertIn('[[ $bus_owner == "$uid" ]] || return 1', preparation)
+            self.assertLess(preparation.index('GetConnectionUnixUser s org.freedesktop.systemd1'), preparation.index('dbus-update-activation-environment --systemd XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS'))
+            self.assertIn('verify_activation_manager_environment "$manager_env"', preparation)
+            cases = (
+                ('XDG_RUNTIME_DIR=/run/user/1000\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus', 0),
+                ('XDG_RUNTIME_DIR=/run/user/1001\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus', 1),
+                ('XDG_RUNTIME_DIR=/run/user/1000', 1),
+                ('DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus', 1),
+                ('XDG_RUNTIME_DIR=/run/user/1000\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus', 1),
+                ('XDG_RUNTIME_DIR=/run/user/1000-other\nDBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus', 1),
+            )
+            for manager_env, expected in cases:
+                with self.subTest(expected=expected, fixture=manager_env):
+                    result = subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + helper + '\nverify_activation_manager_environment "$MANAGER_ENV"'],
+                                            env={**os.environ, 'MANAGER_ENV': manager_env,
+                                                 'XDG_RUNTIME_DIR': '/run/user/1000',
+                                                 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus'},
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, expected)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(result.stderr, '')
+
     def test_given_installed_worker_failure_when_classifying_journal_then_emit_only_fixed_categories(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
         helper = 'classify_startup_journal() {' + source.split('classify_startup_journal() {', 1)[1].split('cleanup() {', 1)[0].rstrip()

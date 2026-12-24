@@ -203,10 +203,32 @@ finish_session() {
   exit "$status"
 }
 trap finish_session EXIT
+verify_activation_manager_environment() {
+  local manager_env=$1
+  grep -Fxq "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" <<< "$manager_env" &&
+    grep -Fxq "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS" <<< "$manager_env"
+}
+prepare_activation_environment() {
+  local uid=$1 manager_env runtime_owner bus_owner
+  [[ ${XDG_RUNTIME_DIR:-} == "/run/user/$uid" && -d $XDG_RUNTIME_DIR && ! -L $XDG_RUNTIME_DIR ]] || return 1
+  runtime_owner=$(stat -c '%u:%a' "$XDG_RUNTIME_DIR") || return 1
+  [[ $runtime_owner == "$uid:700" ]] || return 1
+  [[ -S "$XDG_RUNTIME_DIR/bus" && ! -L "$XDG_RUNTIME_DIR/bus" ]] || return 1
+  bus_owner=$(stat -c '%u' "$XDG_RUNTIME_DIR/bus") || return 1
+  [[ $bus_owner == "$uid" ]] || return 1
+  # The PAM login is the authority for these two values. Never import an
+  # inherited runner address or write to another user's session manager.
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+  [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.freedesktop.systemd1) == "u $uid" ]] || return 1
+  dbus-update-activation-environment --systemd XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS || return 1
+  manager_env=$(systemctl --user show-environment) || return 1
+  verify_activation_manager_environment "$manager_env" || return 1
+  echo 'activation-environment=confirmed'
+}
 [[ -n ${XDG_SESSION_ID:-} && ${XDG_RUNTIME_DIR:-} == "/run/user/$uid" ]]
 [[ $(loginctl show-session "$XDG_SESSION_ID" -p User --value) == "$uid" ]]
 [[ $(loginctl show-user "$uid" -p Linger --value) == no && -n $(loginctl show-user "$uid" -p Sessions --value) ]]
-test -S "$XDG_RUNTIME_DIR/bus"
+prepare_activation_environment "$uid"
 busctl --user get-property org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus Features | grep -q '"SystemdActivation"'
 # Both the published baseline and candidate require a real Wayland Layer
 # Shell compositor and same-user KDE tray watcher. Xvfb cannot provide them.
