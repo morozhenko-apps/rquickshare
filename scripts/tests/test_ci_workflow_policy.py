@@ -101,7 +101,7 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(watcher['default'], 'false')
         launch = doc['on']['workflow_dispatch']['inputs']['watcher_launch']
         self.assertEqual(launch['type'], 'choice')
-        self.assertEqual(launch['default'], 'activation')
+        self.assertEqual(launch['default'], 'supervised')
         self.assertEqual(launch['options'], ['activation', 'supervised'])
         commands = '\n'.join(step['run'] for step in jobs['installed-session']['steps'])
         for marker in ('kwin_wayland --virtual', 'zwlr_layer_shell_v1', 'StartServiceByName org.kde.kded6',
@@ -114,7 +114,8 @@ class CIWorkflowPolicyTests(unittest.TestCase):
                        'qt-platform-plugin-not-discovered', 'qt-platform-library-loaded',
                        'QT_DEBUG_PLUGINS=1 kded6',
                        'GetConnectionUnixProcessID s org.kde.kded6',
-                       'supervised-start-confirmed'):
+                       'supervised-start-confirmed', 'watcher-process-mismatch',
+                       'wait_owned_user_exit', 'ps -eo uid=,ruid='):
             self.assertIn(marker, commands)
         self.assertNotIn('echo "$reply"', commands)
         self.assertEqual(job['runs-on'], 'ubuntu-26.04')
@@ -143,10 +144,50 @@ class CIWorkflowPolicyTests(unittest.TestCase):
                          'org.kde.StatusNotifierWatcher', 'dbus-update-activation-environment --systemd',
                          'StartServiceByName', 'NameHasOwner', 'GetConnectionUnixProcessID',
                          'MainPID', 'FragmentPath', 'DropInPaths', 'ready-v1.sha256', 'UnitFileState',
-                         'apt-get install', 'dpkg --purge', 'receipt'):
+                         'apt-get install', 'dpkg --purge', 'receipt',
+                         'wait_owned_user_exit', 'ps -eo uid=,ruid=',
+                         'kded6 > "$HOME/kded.log"', 'GetConnectionUnixProcessID s org.kde.StatusNotifierWatcher'):
             self.assertIn(expected, source)
+        self.assertNotIn('StartServiceByName su org.kde.kded6', source)
+        for bus_name in ('io.github.morozhenko_apps.RQuickShare', 'io.github.morozhenko_apps.RQuickShare.Desktop'):
+            self.assertIn(f'StartServiceByName su {bus_name} 0', source)
         for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
+
+    def test_given_synthetic_account_when_cleaning_up_then_wait_for_all_real_and_effective_uid_processes(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        workflow_commands = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])
+        for text_source in (source, workflow_commands):
+            helper = 'wait_owned_user_exit() {' + text_source.split('wait_owned_user_exit() {', 1)[1].split('cleanup() {', 1)[0].rstrip()
+            self.assertLess(text_source.index('if ! wait_owned_user_exit'), text_source.index('userdel "$account"'))
+            with tempfile.TemporaryDirectory() as scratch:
+                counter = Path(scratch) / 'calls'
+                for scenario, expected_status, expected_calls in (
+                        ('empty', 0, '1'), ('effective-then-empty', 0, '2'),
+                        ('real-then-empty', 0, '2'), ('never-exits', 1, '2'), ('ps-error', 1, '1')):
+                    with self.subTest(scenario=scenario):
+                        counter.write_text('0')
+                        fake = r'''set -Eeuo pipefail
+created_uid=4242
+ps() {
+    local count
+    count=$(cat "$COUNTER")
+    printf '%s\n' "$((count+1))" > "$COUNTER"
+    [[ $SCENARIO != ps-error ]] || return 1
+    printf '0 0\n'
+    if [[ $SCENARIO == never-exits || ( $SCENARIO == effective-then-empty && $count == 0 ) ]]; then
+        printf '4242 0\n'
+    elif [[ $SCENARIO == real-then-empty && $count == 0 ]]; then
+        printf '0 4242\n'
+    fi
+}
+sleep() { if [[ $SCENARIO == never-exits ]]; then SECONDS=$((SECONDS+31)); fi; }
+'''
+                        result = subprocess.run(['bash', '-c', fake + helper + '\nwait_owned_user_exit'],
+                                                env={**os.environ, 'COUNTER': str(counter), 'SCENARIO': scenario},
+                                                capture_output=True, text=True, timeout=5)
+                        self.assertEqual(result.returncode, expected_status, result.stderr)
+                        self.assertEqual(counter.read_text().strip(), expected_calls)
 
     def test_given_kded_startup_when_waiting_for_real_control_reply_then_fail_closed(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()

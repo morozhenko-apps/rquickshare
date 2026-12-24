@@ -27,7 +27,7 @@ on:
       watcher_launch:
         description: Activation via D-Bus or supervised real process in the virtual login
         type: choice
-        default: activation
+        default: supervised
         options:
           - activation
           - supervised
@@ -101,6 +101,16 @@ jobs:
           home="$scratch/home"
           created_uid=
           session_pid=
+          wait_owned_user_exit() {
+            local deadline=$((SECONDS + 30)) remaining
+            while :; do
+              remaining=$(ps -eo uid=,ruid= | awk -v uid="$created_uid" '$1 == uid || $2 == uid { n++ } END { print n+0 }') || return 1
+              [[ $remaining =~ ^[0-9]+$ ]] || return 1
+              [[ $remaining == 0 ]] && return 0
+              [[ $SECONDS -lt $deadline ]] || return 1
+              sleep 1
+            done
+          }
           cleanup() {
             status=$?
             trap - EXIT
@@ -108,7 +118,12 @@ jobs:
               if [[ "$(id -u "$account" 2>/dev/null)" = "$created_uid" ]]; then
                 sudo -n loginctl terminate-user "$account" >/dev/null 2>&1 || true
                 if [[ -n "$session_pid" ]]; then wait "$session_pid" || true; fi
-                sudo -n userdel "$account" || status=1
+                if ! wait_owned_user_exit; then
+                  echo "Synthetic account still owns processes; refusing deletion" >&2
+                  exit 1
+                fi
+                sudo -n userdel "$account" || exit 1
+                ! getent passwd "$account" >/dev/null || exit 1
               else
                 echo "Synthetic account identity changed; refusing cleanup" >&2
                 exit 1
@@ -175,7 +190,7 @@ jobs:
             protocols=$(timeout 10s wayland-info)
             [[ $protocols == *"'zwlr_layer_shell_v1'"* ]] || { echo 'watcher-probe=layer-shell-unavailable'; exit 1; }
             dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
-            if [[ ${2:-activation} == supervised ]]; then
+            if [[ ${2:-supervised} == supervised ]]; then
               # Isolate D-Bus launch semantics from initialization of the real
               # Qt client. Check the installed platform plugin's link dependencies
               # without emitting paths or raw ldd output.
@@ -190,12 +205,14 @@ jobs:
               echo 'watcher-probe=qpa-dependencies-confirmed'
               # Start the installed real service directly in this exact login.
               # No fallback watcher and no activation retry.
+              [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6) == 'b false' ]] || { echo 'watcher-probe=unexpected-existing-owner'; exit 1; }
               QT_DEBUG_PLUGINS=1 kded6 > "$HOME/kded.log" 2>&1 &
               kded_pid=$!
               owner_deadline=$((SECONDS + 30))
               while :; do
-                owner=$(timeout 3s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6 2>/dev/null || true)
+                owner=$(timeout 3s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6 2>/dev/null) || { echo 'watcher-probe=owner-query-failed'; exit 1; }
                 [[ $owner == 'b true' ]] && break
+                [[ $owner == 'b false' ]] || { echo 'watcher-probe=invalid-owner-reply'; exit 1; }
                 if ! kill -0 "$kded_pid" 2>/dev/null || [[ $SECONDS -ge $owner_deadline ]]; then
                   output=$(cat "$HOME/kded.log")
                   if [[ $output == *'Could not connect to display'* || $output == *'could not connect to display'* ]]; then
@@ -271,6 +288,9 @@ jobs:
             fi
             [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]] || { echo 'watcher-probe=owner-invalid'; exit 1; }
             [[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]] || { echo 'watcher-probe=protocol-invalid'; exit 1; }
+            if [[ ${2:-supervised} == supervised ]]; then
+              [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.StatusNotifierWatcher) == "u $kded_pid" ]] || { echo 'watcher-probe=watcher-process-mismatch'; exit 1; }
+            fi
             echo 'watcher-probe=watcher-confirmed'
 
           fi
