@@ -77,7 +77,10 @@ application version and numeric revision. Do not mix package generations or weak
 sandboxing, broker ownership or SELinux. Source-package and RPM payload, mode,
 identity, dependencies, receipt, real install/reinstall/purge and offline loader
 checks precede KDE Wayland/Layer Shell, tray, D-Bus, Dolphin, Bubblewrap/Glycin and
-peer acceptance in an isolated Fedora desktop. Actual upgrade to a distinct
+peer acceptance in an isolated Fedora desktop. For full-payload transactions,
+clear the minimal Fedora container's `nodocs` transaction flag so that `%doc`
+files are installed and verified alongside mandatory runtime and license files.
+Actual upgrade to a distinct
 future released RPM requires its own evidence. The first candidate workflow is
 manual and nonpublishing, with no secrets or provider mutation. Add public Fedora
 support and COPR publication only after the required native and release gates.
