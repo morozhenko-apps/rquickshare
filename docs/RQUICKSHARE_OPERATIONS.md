@@ -50,3 +50,18 @@ Stable native DEB packages carry a versioned readiness manifest containing the e
 The running session uses its existing authenticated idle-restart operation and process ownership checks. The desktop defers automatic restart while a preparation, consent, user dialog, unsaved input or transfer may still be active; an idle preparation reservation fences new local work during the attempt. The daemon verifies true quiescence and fences session admission atomically, not merely an empty UI snapshot. With no existing desktop worker, the daemon may replace its own verified idle generation without activating the desktop. An accepted transition joins local work before executable replacement and only admits work through the new service owner; an uncertain or busy transition defers without force termination or replay.
 
 The implementation must establish a session-owned admission and quiescence boundary before replacing running processes. If quiescence or ownership cannot be established, defer rather than force termination. Preserve settings and login preferences; do not replay transfers. Verify idle and busy upgrades from the previous installed package, concurrent launches, interrupted transitions and eventual replacement of both stale executables. Rollback must preserve the existing no-automatic-start package behavior and must not require terminating active transfers. This is the required design boundary, not evidence that automatic upgrade coordination is implemented.
+
+
+## Platform delivery after Linux stabilization
+
+Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release contract](RELEASE_CONTRACT.md). Keep new targets disabled for the current release. Introduce target checks only with the corresponding implementation and approved build capacity. Keep Linux defaults unchanged.
+
+| Target | Build and installed acceptance | Distribution option to evaluate |
+| --- | --- | --- |
+| Linux x86_64 | Existing native DEB and user-session upgrade checks | Existing direct download and APT |
+| Windows 11 x64 | Native MSVC build, signed installer, upgrade and removal | Select one installer format before evaluating WinGet |
+| macOS ARM64 | Native app bundle, signing, notarization, install and replacement | DMG before evaluating Homebrew Cask |
+
+Separate core and adapter checks, UI builds, packaging, installed tests, physical exchanges and public verification. A cross-build proves compilation only. Give each platform a separate delivery job and result. Use separate release scopes when platforms need independent schedules. Within one frozen release every enabled target must pass the shared pre-delivery gate. Preserve independent destination results and retry only outstanding work.
+
+Before enabling a platform, define package identity, update ownership, active-transfer behavior and recovery to a compatible signed build. Verify single-instance startup, opt-in login, clean removal and settings preservation. If a stage regresses Linux, revert the isolated change before proceeding. Keep unaccepted targets out of release selection. Never downgrade storage safeguards or overwrite published artifacts to recover.

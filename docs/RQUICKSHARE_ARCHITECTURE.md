@@ -28,3 +28,28 @@ Prepared outgoing sources and admitted work have independent lifetimes. Multiple
 Discovery, network transport, persistent settings, filesystem access and UI presentation are distinct failure domains. Maintain bounded resources, predictable interruption/shutdown and explicit error reporting. Settings changes require an authoritative acknowledgement; corrupt or unreadable settings must not silently reset. Login startup is opt-in. Hiding the card or disabling future login startup does not terminate active transfers. Respect session privacy and notification policy.
 
 Preserve public interfaces, stored data compatibility and the agreed product invariants. Material changes to identity, authorization, protocol or persistent contracts require explicit architectural approval. See [Testing](RQUICKSHARE_TESTING.md) and [AGENTS.md](../AGENTS.md).
+
+
+## Portable service design
+
+Keep one repository and one Rust application service. Introduce internal boundaries in place, starting with the existing Linux implementation. Move files or extract crates only when a second implementation needs the separation. Keep the existing Linux daemon and D-Bus contract, GTK presentation, package identity and legacy frontend intact.
+
+| Boundary | Responsibility |
+| --- | --- |
+| Application | One owner per user session serializes commands, settings and consent. Clients read snapshots and bounded events. Reconnect from an authoritative snapshot after event loss. |
+| Protocol | Quick Share owns wire compatibility, peer evidence and protocol results. Add a separate protocol only after interoperability review. |
+| Discovery and transport | Providers report candidate routes and establish connections. Start with mDNS and TCP. Keep Bluetooth, Wi-Fi upgrades and any future AWDL support independently optional. |
+| Storage | Hold outgoing read authority and the admitted destination. Stage incoming content, validate, publish without replacement and return receipts for completed members. |
+| Platform | Adapt storage primitives, settings persistence, IPC, notifications, clipboard, file reveal, permissions and lifecycle. UI renders state and submits user intent. |
+
+A discovery observation identifies a route, not a trusted device. Bind each session to its selected peer evidence, route, payload and recipient outcome. Verify equivalence before grouping routes or changing transport. Reject stale commands after cancellation, owner replacement or session expiry. Preserve the existing identity and consent rules above.
+
+Resolve each capability from build support, OS support, hardware, permission and current availability. Report unavailable reasons separately. Losing Bluetooth must leave eligible LAN operations usable. Losing safe storage must prevent admission of affected files. A canonical path alone cannot stand in for held source or destination authority.
+
+### Native boundaries
+
+Evaluate WinUI 3 with C# and a per-user Rust host over named pipes on Windows. Evaluate SwiftUI with AppKit and either an in-process Rust bridge or XPC on macOS. Prefer the smallest boundary that preserves transfer lifetime and single ownership. Before fixing an interface, demonstrate caller authorization where applicable, bounded messages, version compatibility, cancellation, restart and safe shutdown. Keep transport and persistent writes out of presentation code.
+
+For system AirDrop, use [AppKit sharing services](https://developer.apple.com/documentation/appkit/nssharingservice/name/sendviaairdrop) only after an explicit user action. Check item eligibility and preserve source authority through handoff. Keep system selection separate from Quick Share routes. Distinguish cancellation, failure, handoff and confirmed completion. Never infer delivery from opening a picker or silently fall back to another protocol.
+
+Use external projects for design comparison and test ideas only. Implement changes independently and preserve existing upstream attribution.
