@@ -30,6 +30,52 @@ wait_owned_user_exit() {
     sleep 1
   done
 }
+classify_startup_journal() {
+  local role=$1 journal=$2 line label found=0
+  local -A emitted=()
+  [[ $role == daemon || $role == desktop ]] || return 1
+  if [[ -z $journal || $journal == '-- No entries --' ]]; then
+    printf 'journal-%s=empty\n' "$role"
+    return 0
+  fi
+  while IFS= read -r line; do
+    label=
+    case "$role:$line" in
+      'daemon:Native startup error: Arguments') label=arguments ;;
+      'daemon:Native startup error: Paths') label=paths ;;
+      'daemon:Native startup error: Address') label=address ;;
+      'daemon:Native startup error: Owner') label=owner ;;
+      'daemon:Native startup error: Socket') label=socket ;;
+      'daemon:Native startup error: Random') label=random ;;
+      'daemon:Native startup error: Signal') label=signal ;;
+      'daemon:Native startup error: Settings('*')') label=settings ;;
+      'daemon:Native startup error: NativeSettings('*')') label=native-settings ;;
+      'daemon:Native startup error: Bus(Transport)') label=bus-transport ;;
+      'daemon:Native startup error: Bus(Runtime('*'))') label=bus-runtime ;;
+      'daemon:Native startup error: Bus(Coordinator('*'))') label=bus-coordinator ;;
+      'desktop:rQuickShare Native: Invalid session runtime directory') label=invalid-runtime-directory ;;
+      'desktop:rQuickShare Native: Missing session runtime directory') label=missing-runtime-directory ;;
+      'desktop:rQuickShare Native: Invalid session bus address') label=invalid-bus-address ;;
+      'desktop:rQuickShare Native: Another native panel owns this session or runtime access is unavailable') label=owner ;;
+      'desktop:rQuickShare Native: Cannot create native runtime') label=runtime ;;
+      'desktop:rQuickShare Native: Cannot observe process shutdown') label=shutdown-observer ;;
+      'desktop:rQuickShare Native: GTK display is unavailable') label=display-unavailable ;;
+      'desktop:rQuickShare Native: This desktop does not support GTK4 Layer Shell.'*) label=unsupported-layer-shell ;;
+      'desktop:rQuickShare Native: KDE tray watcher unavailable or changed') label=tray-unavailable ;;
+      'desktop:rQuickShare Native: Cannot observe desktop privacy state') label=privacy-state-unavailable ;;
+      'desktop:rQuickShare Native: Another panel owns the desktop service or registration failed') label=registration ;;
+      'desktop:rQuickShare Native: GTK application failed') label=gtk-application ;;
+    esac
+    if [[ -n $label && ! ${emitted[$label]+present} ]]; then
+      printf 'journal-%s=%s\n' "$role" "$label"
+      emitted[$label]=1
+      found=1
+    fi
+  done <<< "$journal"
+  if [[ $found == 0 ]]; then
+    printf 'journal-%s=unclassified\n' "$role"
+  fi
+}
 cleanup() {
   status=$?
   trap - EXIT
@@ -39,7 +85,21 @@ cleanup() {
        sudo -n -u "$account" test -f "$home/session-diagnostic" &&
        ! sudo -n -u "$account" test -L "$home/session-diagnostic"; then
       # Print only fixed phase names and allowlisted unit/result fields.
-      sudo -n -u "$account" grep -E '^(session-phase=(login|wayland|watcher-(activation|control|load|owner|protocol)|baseline-activation|cold-activation|shutdown)|rquickshare-(desktop|daemon)\.service|ActiveState=[a-z-]+|SubState=[a-z-]+|Result=[a-z-]+|ExecMainStatus=[0-9]+|known-error=(unsupported-layer-shell|display-unavailable|tray-unavailable|privacy-state-unavailable))$' "$home/session-diagnostic" | head -24 || true
+      sudo -n -u "$account" grep -E '^(session-phase=(login|wayland|watcher-(activation|control|load|owner|protocol)|baseline-activation|cold-activation|shutdown)|rquickshare-(desktop|daemon)\.service|ActiveState=[a-z-]+|SubState=[a-z-]+|Result=[a-z-]+|ExecMainStatus=[0-9]+|manager-(runtime|session-bus|wayland)=(match|missing|other|unavailable)|runtime-owner-mode=(valid|invalid|unavailable))$' "$home/session-diagnostic" | head -24 || true
+    fi
+    if [[ -n $created_uid && $(id -u "$account" 2>/dev/null) == "$created_uid" ]]; then
+      # The synthetic login may not be able to read its own systemd journal.
+      # Root is already required for this disposable VM; read only its UID,
+      # exact package-owned unit and current boot, never print the raw reply.
+      sudo -n timeout 5s journalctl --sync >/dev/null 2>&1 || true
+      for role in daemon desktop; do
+        if journal=$(sudo -n timeout 10s journalctl -b --quiet --no-pager -o cat -n 40 \
+            "_UID=$created_uid" "_SYSTEMD_USER_UNIT=rquickshare-$role.service" 2>/dev/null); then
+          classify_startup_journal "$role" "$journal"
+        else
+          printf 'journal-%s=unavailable\n' "$role"
+        fi
+      done
     fi
   fi
   if [[ -n $created_uid ]]; then
@@ -85,6 +145,24 @@ uid=$(id -u)
 session_phase=login
 kwin_pid=
 kded_pid=
+report_env() {
+  local label=$1 key=$2 expected=$3 value
+  if [[ -z $expected ]]; then
+    printf 'manager-%s=unavailable\n' "$label"
+    return 0
+  fi
+  if ! grep -q "^$key=" <<< "$manager_env"; then
+    printf 'manager-%s=missing\n' "$label"
+    return 0
+  fi
+  value=$(sed -n "s/^$key=//p" <<< "$manager_env")
+  if [[ $value == "$expected" ]] ||
+     [[ $label == session-bus && $value == "$expected",guid=* && ${value#"$expected",guid=} =~ ^[0-9a-fA-F]{32}$ ]]; then
+    printf 'manager-%s=match\n' "$label"
+  else
+    printf 'manager-%s=other\n' "$label"
+  fi
+}
 finish_session() {
   status=$?
   trap - EXIT
@@ -95,12 +173,20 @@ finish_session() {
         printf '%s\n' "$unit"
         systemctl --user show "$unit" -p ActiveState -p SubState -p Result -p ExecMainStatus 2>/dev/null || true
       done
-      # No raw service logs, machine IDs, private data or display paths.
-      journal=$(journalctl --user -u rquickshare-desktop.service -n 40 --no-pager -o cat 2>/dev/null || true)
-      if [[ $journal == *'This desktop does not support GTK4 Layer Shell'* ]]; then echo 'known-error=unsupported-layer-shell'; fi
-      if [[ $journal == *'GTK display is unavailable'* ]]; then echo 'known-error=display-unavailable'; fi
-      if [[ $journal == *'KDE tray watcher unavailable or changed'* ]]; then echo 'known-error=tray-unavailable'; fi
-      if [[ $journal == *'Cannot observe desktop privacy state'* ]]; then echo 'known-error=privacy-state-unavailable'; fi
+      # Only fixed predicates, not environment values or paths.
+      if [[ -n ${XDG_RUNTIME_DIR:-} ]] && mode_owner=$(stat -c '%a:%u' "$XDG_RUNTIME_DIR" 2>/dev/null); then
+        if [[ $mode_owner == "700:$uid" ]]; then echo 'runtime-owner-mode=valid'
+        else echo 'runtime-owner-mode=invalid'; fi
+      else echo 'runtime-owner-mode=unavailable'; fi
+      if manager_env=$(systemctl --user show-environment 2>/dev/null); then
+        report_env runtime XDG_RUNTIME_DIR "${XDG_RUNTIME_DIR:-}"
+        expected_bus=
+        if [[ -n ${XDG_RUNTIME_DIR:-} ]]; then expected_bus="unix:path=$XDG_RUNTIME_DIR/bus"; fi
+        report_env session-bus DBUS_SESSION_BUS_ADDRESS "$expected_bus"
+        report_env wayland WAYLAND_DISPLAY "${WAYLAND_DISPLAY:-}"
+      else
+        for label in runtime session-bus wayland; do printf 'manager-%s=unavailable\n' "$label"; done
+      fi
     } > "$HOME/session-diagnostic"
     timeout 5s bash -c 'printf "failed\n" > "$1"' _ "$HOME/ready" || true
   fi

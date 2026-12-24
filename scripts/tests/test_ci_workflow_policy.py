@@ -154,6 +154,60 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
 
+    def test_given_installed_worker_failure_when_classifying_journal_then_emit_only_fixed_categories(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        helper = 'classify_startup_journal() {' + source.split('classify_startup_journal() {', 1)[1].split('cleanup() {', 1)[0].rstrip()
+        cases = (
+            ('daemon', '', 'journal-daemon=empty'),
+            ('daemon', '-- No entries --', 'journal-daemon=empty'),
+            ('daemon', 'Native startup error: Owner', 'journal-daemon=owner'),
+            ('daemon', 'Native startup error: Address', 'journal-daemon=address'),
+            ('daemon', 'Native startup error: Bus(Transport)', 'journal-daemon=bus-transport'),
+            ('daemon', 'Native startup error: Bus(Runtime(CoreUnavailable))', 'journal-daemon=bus-runtime'),
+            ('daemon', 'Native startup error: NativeSettings(UnsafeStorage)', 'journal-daemon=native-settings'),
+            ('daemon', 'Native startup error: Owner\nNative startup error: Owner', 'journal-daemon=owner'),
+            ('daemon', 'Native startup error: Settings(PRIVATE_FIXTURE)', 'journal-daemon=settings'),
+            ('desktop', 'rQuickShare Native: Missing session runtime directory', 'journal-desktop=missing-runtime-directory'),
+            ('desktop', 'rQuickShare Native: Invalid session bus address', 'journal-desktop=invalid-bus-address'),
+            ('desktop', 'rQuickShare Native: GTK display is unavailable', 'journal-desktop=display-unavailable'),
+            ('desktop', 'rQuickShare Native: This desktop does not support GTK4 Layer Shell. Use --preview only for review.', 'journal-desktop=unsupported-layer-shell'),
+            ('desktop', 'rQuickShare Native: KDE tray watcher unavailable or changed', 'journal-desktop=tray-unavailable'),
+            ('desktop', 'rQuickShare Native: Cannot observe desktop privacy state', 'journal-desktop=privacy-state-unavailable'),
+            ('desktop', 'rQuickShare Native: Another panel owns the desktop service or registration failed', 'journal-desktop=registration'),
+            ('desktop', 'Native startup error: Owner', 'journal-desktop=unclassified'),
+            ('daemon', 'unrelated PRIVATE_FIXTURE payload', 'journal-daemon=unclassified'),
+        )
+        for role, journal, expected in cases:
+            with self.subTest(role=role, expected=expected):
+                result = subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + helper + '\nclassify_startup_journal "$ROLE" "$JOURNAL"'],
+                                        env={**os.environ, 'ROLE': role, 'JOURNAL': journal},
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(result.stderr, '')
+                self.assertNotIn('PRIVATE_FIXTURE', result.stdout)
+        self.assertIn('"_UID=$created_uid" "_SYSTEMD_USER_UNIT=rquickshare-$role.service"', source)
+        self.assertIn('journalctl -b --quiet --no-pager -o cat -n 40', source)
+
+    def test_given_manager_environment_when_classifying_then_no_raw_values_and_guid_supported(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        helper = 'report_env() {' + source.split('report_env() {', 1)[1].split('finish_session() {', 1)[0].rstrip()
+        cases = (
+            ('runtime', 'XDG_RUNTIME_DIR', '/run/user/1000', 'XDG_RUNTIME_DIR=/run/user/1000', 'match'),
+            ('runtime', 'XDG_RUNTIME_DIR', '/run/user/1000', 'XDG_RUNTIME_DIR=PRIVATE_FIXTURE', 'other'),
+            ('wayland', 'WAYLAND_DISPLAY', 'virtual', 'XDG_RUNTIME_DIR=PRIVATE_FIXTURE', 'missing'),
+            ('runtime', 'XDG_RUNTIME_DIR', '', 'XDG_RUNTIME_DIR=', 'unavailable'),
+            ('session-bus', 'DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus', 'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus,guid=0123456789abcdef0123456789abcdef', 'match'),
+            ('session-bus', 'DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus', 'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus,guid=PRIVATE_FIXTURE', 'other'),
+        )
+        for label, key, expected, raw, category in cases:
+            with self.subTest(label=label, category=category):
+                result = subprocess.run(['bash', '-c', 'set -Eeuo pipefail\nmanager_env=$RAW\n' + helper + '\nreport_env "$LABEL" "$KEY" "$EXPECTED"'],
+                                        env={**os.environ, 'LABEL': label, 'KEY': key, 'EXPECTED': expected, 'RAW': raw},
+                                        check=True, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.stdout.strip(), f'manager-{label}={category}')
+                self.assertEqual(result.stderr, '')
+                self.assertNotIn('PRIVATE_FIXTURE', result.stdout)
+
     def test_given_synthetic_account_when_cleaning_up_then_wait_for_all_real_and_effective_uid_processes(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
         workflow_commands = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])
