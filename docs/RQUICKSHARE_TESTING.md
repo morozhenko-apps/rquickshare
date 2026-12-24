@@ -50,3 +50,22 @@ The native UI defines 20 canonical locale IDs in its source catalog. Preserve En
 ## Signed distribution
 
 Test wrong keys, signatures, indexes, package hashes, malformed metadata, conflicts, interrupted publication, immutable same-byte reuse and failed readback. Verify the approved exact source and native package identity, complete public artifact bytes and isolated signed APT acquisition. A missing or mismatching authority blocks publication. Do not use production credentials or modify host trust during offline tests.
+
+
+## Platform rollout acceptance
+
+Apply existing stable gates and [evidence rules](#evidence-and-execution) at each relevant milestone. Preserve Linux regression coverage throughout. Run the same service and storage contracts against each real adapter. Record results per OS, build, direction and payload. Mark unavailable hardware UNTESTED. Do not infer native acceptance from a simulator, loopback or a successful build.
+
+| Stage | Required evidence |
+| --- | --- |
+| Portable core | Locked library build on all initial targets, existing Linux defaults, LAN-only configuration without optional radios, protocol and session regressions |
+| Service and storage | One writer, stale command rejection, reconnect, failed settings write, inaccessible destination, source replacement, links and reparse points, name collisions, interrupted writes, disk full and partial batches |
+| Windows LAN | Windows ↔ Android and Windows ↔ Linux on physical endpoints |
+| macOS LAN | macOS ↔ Android, macOS ↔ Linux and macOS ↔ Windows on physical endpoints |
+| Native shell | Installed startup hidden, second launch, panel dismissal during transfer, denied notifications, clipboard and reveal ownership, opt-in login, sleep, restart, upgrade and removal |
+| System AirDrop | Real Mac to iPhone, iPad and Mac. Check unsupported items, unavailable service, picker cancellation, failure and reported result against observed receipt. |
+| Advanced connectivity | Test each route independently, radio loss, conflicting identity evidence, duplicate observations, transition failure, cancellation during upgrade and absence of duplicate sends. |
+
+For every LAN pair send text and files both ways. Compare exact content, including an empty file and a multi-chunk file. Exercise decline, cancellation, timeout, network loss and explicit retry. Check private-network firewall denial on Windows and local-network denial on macOS. Verify no partial publication, no overwrite, no execution of links and no false success. Repeat the matrix from installed clients before claiming support.
+
+For independent AirDrop research, record supported hardware classes, required privileges, normal Wi-Fi coexistence, repeatable discovery and controlled peer exchanges. Stop at feasibility if safe consent, identity, bounded access or reliable transport cannot be demonstrated.

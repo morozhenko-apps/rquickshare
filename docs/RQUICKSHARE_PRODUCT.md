@@ -19,7 +19,18 @@ Compatibility depends on peer implementation, permissions and available connecti
 
 ## Future directions
 
-Native Windows 11, macOS, broader Linux desktop/session compatibility, optional authorized account-based device recognition and Apple AirDrop interoperability remain directions for evaluation, not active commitments or supported downloads. Each platform and protocol needs its own implementation, authenticated identity and consent boundaries, usability and physical acceptance. Anonymous local sharing remains available without sign-in; keep distinct protocol identities separate.
+The [rollout plan](RQUICKSHARE_STATUS.md#platform-rollout) starts after the current Linux release. These targets do not change supported downloads.
+
+| Target | First usable scope | Deferred |
+| --- | --- | --- |
+| Windows 11 x64 | Native tray client, Android Quick Share over a shared LAN | ARM64, Bluetooth and hotspot operation |
+| macOS on Apple silicon | Native menu bar client, Android Quick Share over a shared LAN | Intel builds, Bluetooth and system AirDrop until separately accepted |
+| macOS system AirDrop | Explicit outbound action with the system recipient picker | In-app AirDrop discovery and inbound control are outside this scope |
+| Linux and Windows AirDrop | Separate feasibility studies, Linux first | Product support depends on hardware, permissions and peer evidence |
+
+Start with one file and text in both directions. The desktop milestone adds file selection, drag and drop, consent, cancellation, progress, speed and estimated time when measurable, notifications, settings, opt-in login startup and file reveal. Keep active and recently completed transfers available when the panel closes. Show the shared-network requirement and distinguish denied access from an empty device list. Do not promise folders, clipboard formats or multi-recipient support on a new platform until tested there.
+
+Broader Linux session support and optional authorized account-based recognition remain separate future directions. Anonymous sharing remains available without sign-in. Keep distinct protocol identities separate.
 
 Persistent transfer history, protocol-level resume, peer preview expansion and additional payload types are deferred; explicit retry and ordinary sharing safety remain the priority. Existing bounded protocol input handling is retained.
 
