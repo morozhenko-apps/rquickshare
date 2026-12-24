@@ -60,6 +60,9 @@ classify_startup_journal() {
       'desktop:rQuickShare Native: Cannot create native runtime') label=runtime ;;
       'desktop:rQuickShare Native: Cannot observe process shutdown') label=shutdown-observer ;;
       'desktop:rQuickShare Native: GTK display is unavailable') label=display-unavailable ;;
+      'desktop:rQuickShare Native: GTK display is unavailable. Start rQuickShare in an active Wayland session with Layer Shell.') label=display-unavailable ;;
+      'desktop:rQuickShare Native: A native Wayland display is required.'*) label=wayland-required ;;
+      'desktop:rQuickShare Native: This Wayland compositor does not support Layer Shell (zwlr_layer_shell_v1).'*) label=unsupported-layer-shell ;;
       'desktop:rQuickShare Native: This desktop does not support GTK4 Layer Shell.'*) label=unsupported-layer-shell ;;
       'desktop:rQuickShare Native: KDE tray watcher unavailable or changed') label=tray-unavailable ;;
       'desktop:rQuickShare Native: Cannot observe desktop privacy state') label=privacy-state-unavailable ;;
