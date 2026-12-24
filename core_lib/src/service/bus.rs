@@ -268,11 +268,16 @@ impl SelectionBus {
     ) {
         self.upgrade_monitor = monitor;
     }
-    fn restart_settings_ready(&self) -> bool {
+    fn restart_settings_ready(&self, replacement_ready: bool) -> bool {
         self.name_apply.is_none()
             && self.settings.as_ref().is_some_and(|settings| {
                 let view = settings.view();
-                settings.idle() && view.configured && matches!(view.error, 0 | 4)
+                settings.idle()
+                    && ((view.configured && matches!(view.error, 0 | 4))
+                        || (replacement_ready
+                            && self.configuration_only
+                            && view.available
+                            && !view.running))
             })
     }
     pub(super) fn restart_requested(&self) -> bool {
@@ -359,7 +364,7 @@ impl SelectionBus {
                     }
                 } => {
                     match ready {
-                        Some(true) if self.restart_settings_ready() && self.file_job.is_none() => {
+                        Some(true) if self.restart_settings_ready(true) && self.file_job.is_none() => {
                             // Desktop owns its own preparation state. When present it
                             // coordinates through Settings.Restart instead.
                             if let Ok(guard) = super::process::runtime_directory()
@@ -464,7 +469,11 @@ impl SelectionBus {
             }
             if let Some(message) = self.pending_restart.take() {
                 let header = message.header();
-                let ready = self.restart_settings_ready();
+                let replacement_ready = self
+                    .upgrade_monitor
+                    .as_ref()
+                    .is_some_and(super::upgrade_ready::ReplacementMonitor::replacement_ready);
+                let ready = self.restart_settings_ready(replacement_ready);
                 if ready && self.file_job.is_none() && runtime.restart_if_idle() {
                     self.restart_requested = true;
                     tokio::select! { biased;
