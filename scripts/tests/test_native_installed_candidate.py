@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ class InstalledCandidateTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
         artifact = test_native_deb.NativeDebTests().create(self.root, version='1.0.3-1')
+        self.source = artifact
         self.package = artifact.read_bytes()
         self.digest = hashlib.sha256(self.package).hexdigest()
         self.sidecar = f'{self.digest}  {candidate.PACKAGE}\n'.encode()
@@ -34,6 +36,50 @@ class InstalledCandidateTests(unittest.TestCase):
 
     def members(self):
         return [(candidate.PACKAGE, self.package), (candidate.PACKAGE + '.sha256', self.sidecar)]
+
+    def test_given_verified_candidate_when_deriving_idle_revision_then_only_generation_changes(self):
+        output = self.root / 'idle'
+        candidate.derive_idle_revision(self.source, output)
+        fixture = output / candidate.IDLE_FIXTURE
+        self.assertEqual(sorted(p.name for p in output.iterdir()),
+                         sorted([fixture.name, fixture.name + '.sha256']))
+        self.assertEqual(self.source.read_bytes(), self.package)
+        self.assertEqual(candidate.native_deb.verify(fixture, smoke=False)['Version'], '1.0.3-2')
+        original = self.root / 'original'
+        revised = self.root / 'revised'
+        for package, target in [(self.source, original), (fixture, revised)]:
+            subprocess.run(['dpkg-deb', '--raw-extract', str(package), str(target)], check=True)
+        for name in candidate.native_deb.FILES:
+            with self.subTest(payload=name):
+                self.assertEqual((original / name).read_bytes(), (revised / name).read_bytes())
+                self.assertEqual((original / name).stat().st_mode, (revised / name).stat().st_mode)
+        manifest = candidate.native_deb.READY_MANIFEST
+        self.assertEqual((revised / manifest).read_bytes(),
+                         (original / manifest).read_bytes().replace(b'1.0.3-1', b'1.0.3-2', 1))
+        self.assertEqual((revised / 'DEBIAN/control').read_bytes(),
+                         (original / 'DEBIAN/control').read_bytes().replace(b'Version: 1.0.3-1', b'Version: 1.0.3-2'))
+        for name, (payload, mode) in candidate.native_deb.control_scripts('1.0.3-2').items():
+            self.assertEqual((revised / 'DEBIAN' / name).read_bytes(), payload)
+            self.assertEqual((revised / 'DEBIAN' / name).stat().st_mode & 0o777, mode)
+        self.assertNotEqual((original / 'DEBIAN/postinst').read_bytes(),
+                            (revised / 'DEBIAN/postinst').read_bytes())
+        saved = fixture.read_bytes()
+        with self.assertRaises(ValueError):
+            candidate.derive_idle_revision(self.source, output)
+        self.assertEqual(fixture.read_bytes(), saved)
+
+    def test_given_invalid_candidate_when_deriving_revision_then_no_fixture_is_published(self):
+        output = self.root / 'idle'
+        other = self.root / 'other'
+        other.mkdir()
+        wrong_version = test_native_deb.NativeDebTests().create(other, version='1.0.2-1')
+        with self.assertRaises(ValueError):
+            candidate.derive_idle_revision(wrong_version, output)
+        self.assertFalse(output.exists())
+        self.source.with_suffix('.deb.sha256').write_text('0' * 64 + '\n')
+        with self.assertRaises(ValueError):
+            candidate.derive_idle_revision(self.source, output)
+        self.assertFalse(output.exists())
 
     def test_given_exact_real_archive_when_verified_then_only_exact_files_are_staged(self):
         digest = self.write(self.members())

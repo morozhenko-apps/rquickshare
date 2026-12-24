@@ -6,12 +6,15 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
+import tempfile
 import zipfile
 
 import native_apt
 import native_deb
 
 PACKAGE = 'rquickshare-native_1.0.3-1_amd64.deb'
+IDLE_FIXTURE = 'rquickshare-native_1.0.3-2_amd64.deb'
 
 
 def extract_verified(archive, output, archive_sha256, package_sha256):
@@ -39,6 +42,33 @@ def extract_verified(archive, output, archive_sha256, package_sha256):
             fields = native_deb.verify(package, smoke=False)
             native_apt.require(fields['Version'] == '1.0.3-1' and fields['Architecture'] == 'amd64',
                                'Candidate package identity mismatch')
+
+
+def derive_idle_revision(package, output):
+    """Produce a private test-only next Debian revision from verified payloads."""
+    fields = native_deb.verify(package, smoke=False)
+    native_apt.require(fields['Version'] == '1.0.3-1' and fields['Architecture'] == 'amd64',
+                       'Idle fixture source identity mismatch')
+    with native_apt.stage(output) as target:
+        with tempfile.TemporaryDirectory(prefix='rqs-idle-revision-', dir=target.parent) as temporary:
+            root = Path(temporary) / 'package'
+            subprocess.run(['dpkg-deb', '--raw-extract', str(package), str(root)], check=True)
+            control = root / 'DEBIAN/control'
+            contents, count = re.subn(rb'^Version: 1\.0\.3-1$', b'Version: 1.0.3-2',
+                                      control.read_bytes(), flags=re.MULTILINE)
+            native_apt.require(count == 1, 'Unexpected fixture control version')
+            control.write_bytes(contents)
+            for name, (payload, mode) in native_deb.control_scripts('1.0.3-2').items():
+                script = root / 'DEBIAN' / name
+                script.write_bytes(payload)
+                script.chmod(mode)
+            native_deb.write_readiness_manifest(root, '1.0.3-2')
+            fixture = target / IDLE_FIXTURE
+            subprocess.run(['dpkg-deb', '--root-owner-group', '--build', str(root), str(fixture)],
+                           check=True, stdout=subprocess.DEVNULL)
+            fixture.with_suffix('.deb.sha256').write_text(native_deb.checksum(fixture))
+            native_apt.require(native_deb.verify(fixture, smoke=False) == fields | {'Version': '1.0.3-2'},
+                               'Unexpected fixture package metadata')
 
 
 def main():

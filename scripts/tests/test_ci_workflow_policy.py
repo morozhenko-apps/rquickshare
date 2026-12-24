@@ -154,6 +154,20 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         for forbidden in ('enable-linger', 'dbus-run-session', 'systemctl --user start', 'policy-rc.d', 'kill -9', 'xvfb-run', 'GDK_BACKEND=x11', '--preview'):
             self.assertNotIn(forbidden, source)
 
+    def test_given_cold_workers_when_installing_idle_revision_then_require_unassisted_replacement(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        phase = source.split('\nphase=idle-replacement\n', 1)[1].split('\nrelease_phase done\n', 1)[0]
+        for expected in ('apt-get install', 'installed 1.0.3-2', 'rquickshare-ready-v1 1.0.3-2',
+                         'cmp /usr/share/rquickshare-native/ready-v1.sha256', 'idle_pids=$(workers',
+                         '$cold_pids', 'grep -Fxq', 'UnitFileState', '$login_preference',
+                         'PASS: subsequent idle DEB revision replaced both workers'):
+            self.assertIn(expected, phase)
+        for forbidden in ('StartServiceByName', 'release_phase cold', 'systemctl --user', 'manager stop',
+                          'manager restart', 'kill ', 'start-service'):
+            self.assertNotIn(forbidden, phase)
+        self.assertIn('derive_idle_revision', source)
+        self.assertLess(source.index('phase=idle-fixture'), source.index('phase=baseline-install'))
+
     def test_given_user_manager_environment_when_verified_then_require_exact_runtime_and_bus_values(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
         probe = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])

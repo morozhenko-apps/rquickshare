@@ -127,6 +127,11 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+phase=idle-fixture
+# A private later revision with identical program payloads; the canonical later
+# control scripts must not contain the one-time migration exception.
+PYTHONPATH="$(dirname "$0")" python3 -c 'from pathlib import Path; import sys; from native_installed_candidate import derive_idle_revision; derive_idle_revision(Path(sys.argv[1]), Path(sys.argv[2]))' "$candidate" "$scratch/idle-fixture"
+idle_fixture="$scratch/idle-fixture/rquickshare-native_1.0.3-2_amd64.deb"
 phase=baseline-install
 install_started=1
 sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$baseline"
@@ -392,9 +397,26 @@ read_phase cold
 cold_pids=$(workers)
 [[ $(wc -l <<< "$cold_pids") == 2 ]]
 while IFS= read -r pid; do ! grep -Fxq "$pid" <<< "$cold_pids" || exit 1; done <<< "$migrated_pids"
+echo 'PASS: cold D-Bus activation of both installed candidate workers (virtual Wayland output)'
+phase=idle-replacement
+# The cold workers are idle in this isolated login. No activation or service
+# stop is requested during installation of the later revision.
+sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$idle_fixture"
+[[ $(dpkg-query -W -f='${db:Status-Status} ${Version}' rquickshare-native) == 'installed 1.0.3-2' ]]
+sudo -n cmp /usr/share/rquickshare-native/ready-v1.sha256 /var/lib/rquickshare-native/ready-v1.sha256
+[[ $(head -n 1 /usr/share/rquickshare-native/ready-v1.sha256) == 'rquickshare-ready-v1 1.0.3-2' ]]
+[[ $(stat -c '%u:%a' /var/lib/rquickshare-native/ready-v1.sha256) == 0:644 ]]
+deadline=$((SECONDS + 30))
+while ! idle_pids=$(workers 2>/dev/null); do
+  [[ $SECONDS -lt $deadline ]] || { echo 'Subsequent idle replacement was not confirmed' >&2; exit 1; }
+  sleep 1
+done
+[[ $(wc -l <<< "$idle_pids") == 2 && $cold_pids != "$idle_pids" ]]
+while IFS= read -r pid; do ! grep -Fxq "$pid" <<< "$idle_pids" || exit 1; done <<< "$cold_pids"
+[[ $(manager show rquickshare-desktop.service -p UnitFileState --value) == "$login_preference" ]]
+echo 'PASS: subsequent idle DEB revision replaced both workers without enabling login startup'
 release_phase done
 wait "$session_pid"
 session_pid=
 [[ $(sudo -n cat "$home/receipt") == passed ]]
-echo 'PASS: cold D-Bus activation of both installed candidate workers (virtual Wayland output)'
 phase=cleanup
