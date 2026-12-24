@@ -28,6 +28,28 @@ Only stage 0 is active. Complete the Linux release before starting portability w
 | 9. Linux AirDrop research | Decide feasibility from hardware, coexistence, privileges, consent and peer evidence. Record a no-go if requirements fail. |
 | 10. Windows AirDrop research | Review Linux findings, then require independent evidence of a viable Windows transport on consumer hardware before proposing implementation. |
 
+
+## Platform rollout addendum: external reference evaluation
+
+This supplement preserves the original stage order, scope and exit gates. Only stage 0 remains active. The [asulwer fork](https://github.com/asulwer/rquickshare) is a design and test reference, not a replacement architecture or a source for direct code imports. Its documented capabilities and source modules are not independent acceptance evidence.
+
+| Applicable stage | Additional evaluation |
+| --- | --- |
+| 1 | Compare maintained mDNS implementations; evaluate dual-stack discovery and a shared Cargo workspace without changing Linux defaults. Review dependency updates individually, not as a blanket upgrade. |
+| 3 and 5 | Test LAN discovery with Android peers that temporarily lose their shared Wi-Fi connection when opening the sharing sheet; distinguish unavailable routes from empty discovery. |
+| 6 | Evaluate Finder Share Extension integration, explicit file selection and held source authority. |
+| 8 | Compare BLE advertising, GATT, MTU negotiation, Linux L2CAP, QR discovery, Windows hotspot and Wi-Fi Direct. Investigate transport feasibility before committing to adapter interfaces, without advancing implementation ahead of existing gates. Preserve authenticated peer binding, cancellation and LAN fallback eligibility. |
+| Linux distribution and build maintenance | Evaluate Flatpak Background portal integration and Thin LTO separately from platform acceptance. |
+
+Use the reference project's [known limitations](https://github.com/asulwer/rquickshare/blob/HEAD/KNOWN_ISSUES.md) to derive regression cases for radio coexistence, first-connection failure, out-of-order protocol messages and interrupted discovery. Verify observations independently. No AirDrop implementation is established by this reference.
+
+### mDNS dependency evaluation
+
+The current core manifest references Martichou's unsolicited-announcement fork. Compare the published [mdns-sd](https://crates.io/crates/mdns-sd) crate (the reference fork declares 0.21), a maintained upstream revision with a minimal independently implemented patch if necessary, and platform DNS-SD adapters if the portable library cannot meet the contract. Prefer a maintained published dependency with a reproducible lockfile.
+
+Before selecting a replacement, inventory current API usage including forced re-announcement, compare upstream release notes and advisories, verify license and minimum Rust version, and test registration, re-announcement, browsing, removal, visibility changes, interface changes, IPv4/IPv6, malformed input, cancellation and shutdown. Confirm actual Android interoperability and Linux parity, then verify locked builds on Windows and macOS. Keep detailed security findings in restricted records. No dependency change or security conclusion is implied by this evaluation.
+
+
 ## Validation state
 
 Stages 1–10 have no acceptance evidence for this rollout. No new platform or protocol is supported by this plan. Track the current gate and remaining risks here when evidence changes. Broader Mode B coverage and upstream maintenance limitations remain open. Prior 1.0.1 stable checks and owner-reported installed smoke acceptance do not establish later release readiness. Keep the residual coverage audit separate from release acceptance. See [Testing](RQUICKSHARE_TESTING.md) and the [Release Contract](RELEASE_CONTRACT.md).
