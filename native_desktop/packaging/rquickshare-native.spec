@@ -6,6 +6,7 @@ License:        GPL-3.0-only
 URL:            https://github.com/morozhenko-apps/rquickshare
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
+BuildRequires:  binutils
 BuildRequires:  redhat-rpm-config
 BuildRequires:  cargo
 BuildRequires:  rust >= 1.93
@@ -47,10 +48,19 @@ candidate; no other desktop/session combination is implied.
 %autosetup -n %{name}-%{version}
 
 %build
+# Keep the distribution hardening flags, but exclude debug sections before hashing.
+export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 cargo build --offline --locked --release --manifest-path core_lib/Cargo.toml --bin rquickshare-daemon
 cargo build --offline --locked --release --manifest-path native_desktop/Cargo.toml --bin rquickshare --bin rquickshare-preview-helper
 
 %install
+for binary in core_lib/target/release/rquickshare-daemon native_desktop/target/release/rquickshare native_desktop/target/release/rquickshare-preview-helper; do
+    sections=$(readelf -SW "$binary")
+    if printf '%%s\n' "$sections" | grep -Eq '\.(debug_|zdebug_|gnu_debugdata)'; then
+        echo "Unexpected native debug sections" >&2
+        exit 1
+    fi
+done
 mkdir -p %{buildroot}
 python3 scripts/native_rpm.py stage %{buildroot}
 desktop-file-validate %{buildroot}/usr/share/applications/io.github.morozhenko_apps.RQuickShare.desktop

@@ -81,6 +81,9 @@ class FedoraNativePayloadTests(unittest.TestCase):
         self.assertNotIn('systemctl',spec)
         self.assertNotIn('AutoReqProv: no',spec)
         self.assertEqual(spec.count('cargo build --offline --locked --release'),2)
+        self.assertIn('${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo', spec)
+        self.assertIn('readelf -SW "$binary"', spec)
+        self.assertIn('Unexpected native debug sections', spec)
         self.assertIn('Requires:       glycin-loaders >= 2.1',spec)
         self.assertNotIn('@POST',spec)
 
@@ -90,3 +93,51 @@ class FedoraNativePayloadTests(unittest.TestCase):
             fixture.write_bytes(rpm.META_SOURCE.read_bytes().replace(rpm.COMPONENT.encode(),b'com.example.invalid'))
             with patch.object(rpm,'META_SOURCE',fixture), self.assertRaises(ValueError):
                 rpm.metadata()
+
+
+class FedoraSourceReadbackTests(unittest.TestCase):
+    @staticmethod
+    def record(name, body, mode=stat.S_IFREG | 0o644):
+        path = name.encode() + b"\0"
+        fields = [1, mode, 0, 0, 1, 0, len(body), 0, 0, 0, 0, len(path), 0]
+        header = b"070701" + b"".join(f"{field:08x}".encode() for field in fields)
+        return header + path + b"\0" * (-(len(header) + len(path)) % 4) + body + b"\0" * (-len(body) % 4)
+
+    def fixture(self, root):
+        paths = {name: root/name for name in ("rquickshare-native.spec", "rquickshare-native-1.0.3.tar.gz")}
+        paths["rquickshare-native.spec"].write_bytes(b"spec bytes\n")
+        paths["rquickshare-native-1.0.3.tar.gz"].write_bytes(b"frozen source bytes" * 65537)
+        return paths
+
+    def test_given_plain_or_qualified_member_names_when_read_then_exact_source_accepted(self):
+        import io
+        with tempfile.TemporaryDirectory() as temp:
+            paths = self.fixture(Path(temp))
+            for prefix in ("", "./"):
+                for padding in (0, 512, 10240):
+                    with self.subTest(prefix=prefix, padding=padding):
+                        payload = b"".join(self.record(prefix+name, p.read_bytes()) for name,p in paths.items()) + self.record("TRAILER!!!", b"", 0)
+                        if padding: payload += b"\0" * (-len(payload) % padding)
+                        rpm.verify_source_payload(io.BytesIO(payload), paths)
+
+    def test_given_modified_source_or_archive_when_read_then_refused(self):
+        import io
+        with tempfile.TemporaryDirectory() as temp:
+            paths = self.fixture(Path(temp)); names = list(paths)
+            good = [self.record(name, p.read_bytes()) for name,p in paths.items()]
+            trailer = self.record("TRAILER!!!", b"", 0)
+            for label, payload in {
+                "changed": self.record(names[0], b"bad bytes!\n") + good[1] + trailer,
+                "missing": good[0] + trailer,
+                "duplicate": good[0] + good[0] + trailer,
+                "unexpected": good[0] + self.record("foreign", b"source") + trailer,
+                "traversal": good[0] + self.record("../"+names[1], paths[names[1]].read_bytes()) + trailer,
+                "absolute": good[0] + self.record("/"+names[1], paths[names[1]].read_bytes()) + trailer,
+                "wrong-mode": self.record(names[0], paths[names[0]].read_bytes(), stat.S_IFREG|0o777) + good[1] + trailer,
+                "symlink": self.record(names[0], paths[names[0]].read_bytes(), stat.S_IFLNK|0o644) + good[1] + trailer,
+                "truncated": (good[0]+good[1]+trailer)[:-9],
+                "trailing": good[0]+good[1]+trailer+b"extra",
+                "wrong-magic": b"070702"+good[0][6:]+good[1]+trailer,
+            }.items():
+                with self.subTest(label=label), self.assertRaises(ValueError):
+                    rpm.verify_source_payload(io.BytesIO(payload), paths)

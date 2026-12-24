@@ -37,9 +37,7 @@ if [[ "$mode" == build ]]; then
   rpmbuild -ba --define "_topdir $work/rpm" "$work/rpm/SPECS/rquickshare-native.spec"
   [[ -f "$work/rpm/RPMS/x86_64/$package" && -f "$work/rpm/SRPMS/$srpm" ]]
   actual_srpm="$work/rpm/SRPMS/$srpm"
-  test "$(rpm -qpl "$actual_srpm" | sort)" = "$(printf '%s\n' rquickshare-native.spec "rquickshare-native-$version.tar.gz" | sort)"
-  rpm2cpio "$actual_srpm" | cpio -i --quiet --to-stdout rquickshare-native.spec | cmp - "$work/rpm/SPECS/rquickshare-native.spec"
-  rpm2cpio "$actual_srpm" | cpio -i --quiet --to-stdout "rquickshare-native-$version.tar.gz" | cmp - "$work/rpm/SOURCES/rquickshare-native-$version.tar.gz"
+  python3 "$work/rquickshare-native-$version/scripts/native_rpm.py" verify-srpm "$actual_srpm" "$work/rpm/SPECS/rquickshare-native.spec" "$work/rpm/SOURCES/rquickshare-native-$version.tar.gz"
   install -m 0644 "$work/rpm/RPMS/x86_64/$package" "$output/$package"
   install -m 0644 "$work/rpm/SRPMS/$srpm" "$output/$srpm"
   (cd "$output"; sha256sum "$package" > "$package.sha256"; sha256sum "$srpm" > "$srpm.sha256")

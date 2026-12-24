@@ -128,6 +128,73 @@ def verify_tree(root, *, installed):
         require(actual == expected, "Unexpected RPM file inventory")
 
 
+def read_exact(stream, size):
+    data = stream.read(size)
+    require(len(data) == size, "Truncated SRPM payload")
+    return data
+
+
+def verify_source_payload(stream, expected):
+    """Verify the complete newc source payload, without name-pattern extraction."""
+    require(len(expected) == 2, "Expected the exact spec and source archive")
+    for name, path in expected.items():
+        require(name == path.name and path.is_file() and not path.is_symlink()
+                and 0 < path.stat().st_size <= 1024**3, "Invalid expected SRPM source")
+    seen = set()
+    consumed = 0
+    for _ in range(3):  # exact two files and one trailer
+        header = read_exact(stream, 110)
+        require(header[:6] == b"070701" and all(c in b"0123456789abcdefABCDEF" for c in header[6:]), "Unexpected SRPM payload encoding")
+        fields = [int(header[i:i+8], 16) for i in range(6, 110, 8)]
+        mode, size, namesize = fields[1], fields[6], fields[11]
+        require(1 <= namesize <= 512, "Invalid SRPM member path length")
+        raw = read_exact(stream, namesize)
+        require(raw[-1:] == b"\0" and b"\0" not in raw[:-1], "Invalid SRPM member path")
+        name = raw[:-1].decode("utf-8").removeprefix("./")
+        header_pad = -(110 + namesize) % 4
+        require(not read_exact(stream, header_pad).strip(b"\0"), "Nonzero SRPM header padding")
+        consumed += 110 + namesize + header_pad
+        if name == "TRAILER!!!":
+            require(size == 0 and seen == set(expected), "Incomplete SRPM contents")
+            # rpm2cpio may emit no padding or the exact zero-filled record boundary.
+            tail = stream.read(10240)
+            require(len(tail) in {0, -consumed % 512, -consumed % 10240}
+                    and not tail.strip(b"\0") and not stream.read(1), "Unexpected trailing SRPM contents")
+            return
+        source = expected.get(name)
+        require(source is not None and name not in seen and stat.S_ISREG(mode)
+                and stat.S_IMODE(mode) == 0o644 and size == source.stat().st_size,
+                "Unexpected SRPM member, mode or size")
+        seen.add(name)
+        with source.open("rb") as reference:
+            remaining = size
+            while remaining:
+                count = min(remaining, 1024 * 1024)
+                require(read_exact(stream, count) == read_exact(reference, count), "SRPM member differs from verified input")
+                remaining -= count
+            require(not reference.read(1), "SRPM source changed during validation")
+        pad = -size % 4
+        require(not read_exact(stream, pad).strip(b"\0"), "Nonzero SRPM data padding")
+        consumed += size + pad
+    raise ValueError("Too many SRPM members or missing trailer")
+
+
+def verify_srpm(package, spec, source):
+    require(package.is_file() and not package.is_symlink(), "Invalid source RPM")
+    expected = {p.name: p for p in (spec, source)}
+    listing = subprocess.check_output(["rpm", "-qpl", str(package)], text=True).splitlines()
+    require(sorted(listing) == sorted(expected), "Wrong SRPM listing")
+    with subprocess.Popen(["rpm2cpio", str(package)], stdout=subprocess.PIPE) as process:
+        try:
+            assert process.stdout is not None
+            verify_source_payload(process.stdout, expected)
+        except BaseException:
+            process.kill()
+            raise
+        require(process.wait() == 0, "SRPM payload readback failed")
+    print("PASS verified exact SRPM spec and source archive bytes")
+
+
 def verify_installed(root):
     verify_tree(root, installed=True)
     version, revision = generation().split("-")
@@ -148,6 +215,10 @@ def main():
     prepare.add_argument("root", type=Path)
     verify = commands.add_parser("verify-installed")
     verify.add_argument("root", type=Path, default=Path("/"), nargs="?")
+    srpm = commands.add_parser("verify-srpm")
+    srpm.add_argument("package", type=Path)
+    srpm.add_argument("spec", type=Path)
+    srpm.add_argument("source", type=Path)
     commands.add_parser("generation")
     commands.add_parser("render-spec")
     args = parser.parse_args()
@@ -156,6 +227,8 @@ def main():
     elif args.command == "verify-installed":
         require(args.root.resolve() == Path("/"), "Installed check must run inside the native fixture")
         verify_installed(args.root)
+    elif args.command == "verify-srpm":
+        verify_srpm(args.package, args.spec, args.source)
     elif args.command == "render-spec":
         print(render_spec(), end="")
     else:
