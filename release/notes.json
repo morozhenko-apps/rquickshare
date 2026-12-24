@@ -1,4 +1,4 @@
 {
-  "version": "1.0.2",
-  "notes": "- Renamed the Linux desktop application to rQuickShare Native.\n- Updated application icons, tray branding, settings and Dolphin integration.\n- Improved signed APT repository publication and recovery reliability.\n- Strengthened automated release verification and artifact integrity checks.\n- Known limitations #8 and #16 remain unresolved."
+  "version": "1.0.3",
+  "notes": "- Improved cold-start activation and diagnostics.\n- Fixed clipped status text in the share panel.\n- Improved restart behavior after updating; the 1.0.2 to 1.0.3 upgrade may interrupt ongoing transfers.\n- Includes 1.0.2 branding and signed APT publication improvements.\n- Known Bluetooth-to-Wi-Fi and duplicate device limitations remain."
 }
