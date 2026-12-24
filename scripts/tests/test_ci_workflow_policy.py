@@ -232,6 +232,93 @@ broker() { case $SCENARIO in bus-owner-unavailable) return 1;; bus-owner-mismatc
                         self.assertEqual(result.stderr.splitlines(), expected)
                         self.assertNotIn('PRIVATE_FIXTURE', result.stdout + result.stderr)
 
+    def test_given_idle_admission_replies_when_classified_then_only_fixed_values_leave_the_probe(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        settings = 'classify_idle_settings() {' + source.split('classify_idle_settings() {', 1)[1].split('\nclassify_idle_snapshot() {', 1)[0]
+        snapshot = 'classify_idle_snapshot() {' + source.split('classify_idle_snapshot() {', 1)[1].split('\nreport_idle_readiness() {', 1)[0]
+        private = 'PRIVATE_FIXTURE'
+        settings_data = [private, True, 0, True, 1, private, 0, -1, 0, private, False, 0, True, False, 4, private, private, private, 2]
+        state_data = [private, private, 1, 'running', True, 0, 0, 0, 7, 0, 0]
+        cases = [
+            (settings, 'classify_idle_settings', '(sbybtsyiysbtbbysssy)', [settings_data],
+             ['settings-available=true', 'settings-configured=true', 'settings-running=true', 'settings-restart-required=false', 'settings-error=4']),
+            (settings, 'classify_idle_settings', '(sbybtsyiysbtbbysssy)', [settings_data[:14] + [5] + settings_data[15:]], None),
+            (settings, 'classify_idle_settings', '(sbybtsyiysbtbbysssy)', [settings_data[:3] + [private] + settings_data[4:]], None),
+            (settings, 'classify_idle_settings', 'wrong', [settings_data], None),
+            (settings, 'classify_idle_settings', '(sbybtsyiysbtbbysssy)', [settings_data[:-1]], None),
+            (snapshot, 'classify_idle_snapshot', 'sstsbuutuuu', state_data,
+             ['snapshot-lifecycle=running', 'snapshot-synchronized=true', 'snapshot-resources-empty=true', 'snapshot-selections-empty=true', 'snapshot-transfers-empty=true']),
+            (snapshot, 'classify_idle_snapshot', 'sstsbuutuuu', [private, private, 1, 'draining', False, 2, 1, 1, 5, 1, 2],
+             ['snapshot-lifecycle=draining', 'snapshot-synchronized=false', 'snapshot-resources-empty=false', 'snapshot-selections-empty=false', 'snapshot-transfers-empty=false']),
+            (snapshot, 'classify_idle_snapshot', 'sstsbuutuuu', state_data[:3] + [private] + state_data[4:], None),
+            (snapshot, 'classify_idle_snapshot', 'sstsbuutuuu', state_data[:5] + [-1] + state_data[6:], None),
+            (snapshot, 'classify_idle_snapshot', 'sstsbuutuuu', state_data[:-1], None),
+            (snapshot, 'classify_idle_snapshot', 'wrong', state_data, None),
+        ]
+        for helper, command, signature, data, expected in cases:
+            with self.subTest(command=command, signature=signature, expected=expected):
+                result = subprocess.run(['bash', '-c', 'set -Eeuo pipefail\n' + helper + '\n' + command],
+                                        input=json.dumps({'type': signature, 'data': data}), capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode == 0, expected is not None)
+                self.assertEqual(result.stdout.splitlines(), expected or [])
+                self.assertEqual(result.stderr, '')
+                self.assertNotIn(private, result.stdout)
+
+    def test_given_current_broker_owner_when_observed_then_only_verified_unique_owner_is_queried(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        settings = 'classify_idle_settings() {' + source.split('classify_idle_settings() {', 1)[1].split('\nclassify_idle_snapshot() {', 1)[0]
+        snapshot = 'classify_idle_snapshot() {' + source.split('classify_idle_snapshot() {', 1)[1].split('\nreport_idle_readiness() {', 1)[0]
+        probe = 'report_idle_daemon_state() {' + source.split('report_idle_daemon_state() {', 1)[1].split('\nread_phase baseline', 1)[0]
+        mock = r'''
+set -Eeuo pipefail
+created_uid=1000
+account=synthetic
+manager() { echo 321; }
+broker() {
+    case $1 in
+        GetNameOwner) if [[ $SCENARIO == malformed ]]; then echo 'PRIVATE_FIXTURE'; else echo 's ":1.123"'; fi;;
+        GetConnectionUnixProcessID) [[ $3 == :1.123 ]] || return 1; if [[ $SCENARIO == pid-mismatch ]]; then echo 'u 322'; else echo 'u 321'; fi;;
+        GetConnectionUnixUser) [[ $3 == :1.123 ]] || return 1; if [[ $SCENARIO == uid-mismatch ]]; then echo 'u 1001'; else echo 'u 1000'; fi;;
+        *) return 1;;
+    esac
+}
+sudo() {
+    if [[ $2 == stat ]]; then echo 1000; return; fi
+    [[ $* == *'--auto-start=no --timeout=5s --json=short call :1.123 '* ]] || return 1
+    if [[ ${*: -1} == Read ]]; then printf '%s' "$SETTINGS"; elif [[ ${*: -1} == BeginSnapshot ]]; then printf '%s' "$SNAPSHOT"; else return 1; fi
+}
+'''
+        settings_data = ['PRIVATE_FIXTURE', True, 0, True, 1, 'PRIVATE_FIXTURE', 0, -1, 0, 'PRIVATE_FIXTURE', False, 0, True, False, 0, '', '', '', 2]
+        state_data = ['PRIVATE_FIXTURE', 'PRIVATE_FIXTURE', 1, 'running', True, 0, 0, 0, 0, 0, 0]
+        for scenario in ('match', 'malformed', 'pid-mismatch', 'uid-mismatch'):
+            with self.subTest(scenario=scenario):
+                result = subprocess.run(['bash', '-c', '\n'.join((mock, settings, snapshot, probe, 'report_idle_daemon_state'))],
+                                        env={**os.environ, 'SCENARIO': scenario,
+                                             'SETTINGS': json.dumps({'type': '(sbybtsyiysbtbbysssy)', 'data': [settings_data]}),
+                                             'SNAPSHOT': json.dumps({'type': 'sstsbuutuuu', 'data': state_data})},
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                expected = ['settings-available=true', 'settings-configured=true', 'settings-running=true', 'settings-restart-required=false', 'settings-error=0',
+                            'snapshot-lifecycle=running', 'snapshot-synchronized=true', 'snapshot-resources-empty=true', 'snapshot-selections-empty=true', 'snapshot-transfers-empty=true'] if scenario == 'match' else ['idle-state=owner-unverified']
+                self.assertEqual(result.stdout.splitlines(), expected)
+                self.assertNotIn('PRIVATE_FIXTURE', result.stdout)
+
+    def test_given_failed_idle_replacement_when_diagnosing_then_use_existing_unique_owner_only(self):
+        source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
+        probe = source.split('report_idle_daemon_state() {', 1)[1].split('\nread_phase baseline', 1)[0]
+        for marker in ('GetNameOwner', 'GetConnectionUnixProcessID', 'GetConnectionUnixUser', '$created_uid',
+                       '--auto-start=no', '--timeout=5s', 'call "$unique"', 'Settings2" Read', 'Manager2" BeginSnapshot',
+                       'classify_idle_settings', 'classify_idle_snapshot'):
+            self.assertIn(marker, probe)
+        for forbidden in ('StartServiceByName', ' Restart ', ' Reload ', ' Show ', 'echo "$json"'):
+            self.assertNotIn(forbidden, probe)
+        phase = source.split('\nphase=idle-replacement\n', 1)[1].split('\nrelease_phase done\n', 1)[0]
+        failure = phase.split('if [[ $SECONDS -ge $deadline ]]; then', 1)[1].split('exit 1', 1)[0]
+        for marker in ('report_idle_readiness', 'report_idle_daemon_state', 'report_idle_worker_path'):
+            self.assertIn(marker, failure)
+            self.assertEqual(phase.count(marker), 1)
+
     def test_given_user_manager_environment_when_verified_then_require_exact_runtime_and_bus_values(self):
         source = (ROOT / 'scripts/ci-native-installed-migration.sh').read_text()
         probe = '\n'.join(step['run'] for step in workflow('native-sandbox-capability.yml')['jobs']['installed-session']['steps'])
