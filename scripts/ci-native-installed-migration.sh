@@ -20,6 +20,16 @@ scratch=$(mktemp -d /tmp/rqs-installed.XXXXXXXX)
 account="rqs-ci-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
 home="$scratch/home"
 created_uid= session_pid= install_started= phase=setup
+wait_owned_user_exit() {
+  local deadline=$((SECONDS + 30)) remaining
+  while :; do
+    remaining=$(ps -eo uid=,ruid= | awk -v uid="$created_uid" '$1 == uid || $2 == uid { n++ } END { print n+0 }') || return 1
+    [[ $remaining =~ ^[0-9]+$ ]] || return 1
+    [[ $remaining == 0 ]] && return 0
+    [[ $SECONDS -lt $deadline ]] || return 1
+    sleep 1
+  done
+}
 cleanup() {
   status=$?
   trap - EXIT
@@ -38,8 +48,12 @@ cleanup() {
     fi
     sudo -n loginctl terminate-user "$account" >/dev/null 2>&1 || true
     if [[ -n $session_pid ]]; then wait "$session_pid" || true; fi
-    sudo -n userdel "$account" || status=1
-    ! getent passwd "$account" >/dev/null || status=1
+    if ! wait_owned_user_exit; then
+      echo 'Synthetic account still owns processes; refusing deletion' >&2
+      exit 1
+    fi
+    sudo -n userdel "$account" || exit 1
+    ! getent passwd "$account" >/dev/null || exit 1
   fi
   if [[ -n $install_started ]]; then
     sudo -n dpkg --purge rquickshare-native || status=1
@@ -70,6 +84,7 @@ set -Eeuo pipefail
 uid=$(id -u)
 session_phase=login
 kwin_pid=
+kded_pid=
 finish_session() {
   status=$?
   trap - EXIT
@@ -89,8 +104,12 @@ finish_session() {
     } > "$HOME/session-diagnostic"
     timeout 5s bash -c 'printf "failed\n" > "$1"' _ "$HOME/ready" || true
   fi
-  # KWin is owned by this shell in the synthetic login. Do not target any
-  # other process; root cleanup also terminates this exact disposable account.
+  # KDED and KWin are owned graphical-session prerequisites. Stop them in
+  # dependency order, then let root terminate only this disposable account.
+  if [[ -n $kded_pid ]] && jobs -pr | grep -Fxq "$kded_pid"; then
+    kill -TERM "$kded_pid" || true
+    wait "$kded_pid" || true
+  fi
   if [[ -n $kwin_pid ]] && jobs -pr | grep -Fxq "$kwin_pid"; then
     kill -TERM "$kwin_pid" || true
     wait "$kwin_pid" || true
@@ -122,9 +141,22 @@ protocols=$(timeout 10s wayland-info)
 # Export only the necessary display settings to the real broker and manager.
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
 session_phase=watcher-activation
-timeout 30s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus StartServiceByName su org.kde.kded6 0 | grep -Eq '^u [12]$'
+# Start the real desktop-session prerequisite only; the two product workers
+# below must still be activated by the genuine user D-Bus/systemd.
+[[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6) == 'b false' ]]
+kded6 > "$HOME/kded.log" 2>&1 &
+kded_pid=$!
+deadline=$((SECONDS + 30))
+while :; do
+  owner=$(timeout 3s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6 2>/dev/null) || exit 1
+  [[ $owner == 'b true' ]] && break
+  [[ $owner == 'b false' ]] || exit 1
+  kill -0 "$kded_pid" 2>/dev/null && [[ $SECONDS -lt $deadline ]] || exit 1
+  sleep 1
+done
+[[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.kded6) == "u $kded_pid" ]]
 # KDED registers its service before constructing Kded (which exports /kded).
-# StartServiceByName alone is therefore not a control-interface readiness proof.
+# The installed process's bus ownership alone is not control-interface readiness.
 # Retry only the explicit missing-object/method startup condition, never a
 # failed module load or arbitrary D-Bus errors.
 watcher_modules() {
@@ -151,6 +183,7 @@ if [[ $modules != *'"statusnotifierwatcher"'* ]]; then
 fi
 session_phase=watcher-owner
 [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]]
+[[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.StatusNotifierWatcher) == "u $kded_pid" ]]
 session_phase=watcher-protocol
 [[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]]
 activate() {

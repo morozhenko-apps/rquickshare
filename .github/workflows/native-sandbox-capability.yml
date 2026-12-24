@@ -20,13 +20,24 @@ on:
         description: Independently observed signed baseline DEB SHA-256
         type: string
         required: false
+      watcher_only:
+        description: Diagnose KDE watcher activation without installing either product package
+        type: boolean
+        default: false
+      watcher_launch:
+        description: Activation via D-Bus or supervised real process in the virtual login
+        type: choice
+        default: supervised
+        options:
+          - activation
+          - supervised
 
 permissions:
   contents: read
 
 jobs:
   bubblewrap:
-    if: github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.artifact_id == '' && !inputs.watcher_only)
     name: Verify real unprivileged Bubblewrap namespaces on Ubuntu 26.04 VM
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -54,19 +65,31 @@ jobs:
           echo "PASS: real unprivileged Bwrap user, PID and mount sandbox"
 
   installed-session:
-    if: github.event_name != 'workflow_dispatch' || inputs.artifact_id == ''
+    if: github.event_name != 'workflow_dispatch' || inputs.artifact_id == '' || inputs.watcher_only
     name: Verify genuine login and systemd user activation prerequisites
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Install disposable VM login prerequisites
+        env:
+          WATCHER_ONLY: ${{ inputs.watcher_only }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
         run: |
           set -euo pipefail
           test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+          if [[ "$WATCHER_ONLY" == true && -n "$ARTIFACT_ID" ]]; then
+            echo 'Watcher-only probe cannot accept a product artifact'; exit 1
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends systemd-container dbus-user-session libpam-systemd
+          if [[ "$WATCHER_ONLY" == true ]]; then
+            sudo apt-get install -y --no-install-recommends kwin-wayland plasma-workspace kded6 wayland-utils libglib2.0-bin
+          fi
       - name: Verify a real isolated credential-free login
         shell: bash
+        env:
+          WATCHER_ONLY: ${{ inputs.watcher_only }}
+          WATCHER_LAUNCH: ${{ inputs.watcher_launch }}
         run: |
           set -Eeuo pipefail
           # Never run against a developer or shared machine or outside this VM.
@@ -78,6 +101,16 @@ jobs:
           home="$scratch/home"
           created_uid=
           session_pid=
+          wait_owned_user_exit() {
+            local deadline=$((SECONDS + 30)) remaining
+            while :; do
+              remaining=$(ps -eo uid=,ruid= | awk -v uid="$created_uid" '$1 == uid || $2 == uid { n++ } END { print n+0 }') || return 1
+              [[ $remaining =~ ^[0-9]+$ ]] || return 1
+              [[ $remaining == 0 ]] && return 0
+              [[ $SECONDS -lt $deadline ]] || return 1
+              sleep 1
+            done
+          }
           cleanup() {
             status=$?
             trap - EXIT
@@ -85,7 +118,12 @@ jobs:
               if [[ "$(id -u "$account" 2>/dev/null)" = "$created_uid" ]]; then
                 sudo -n loginctl terminate-user "$account" >/dev/null 2>&1 || true
                 if [[ -n "$session_pid" ]]; then wait "$session_pid" || true; fi
-                sudo -n userdel "$account" || status=1
+                if ! wait_owned_user_exit; then
+                  echo "Synthetic account still owns processes; refusing deletion" >&2
+                  exit 1
+                fi
+                sudo -n userdel "$account" || exit 1
+                ! getent passwd "$account" >/dev/null || exit 1
               else
                 echo "Synthetic account identity changed; refusing cleanup" >&2
                 exit 1
@@ -119,18 +157,164 @@ jobs:
           busctl --user get-property org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus Features |
             grep -q '"SystemdActivation"'
           systemctl --user show --property=Version --value | grep -q .
+          if [[ ${1:-} == true ]]; then
+            unset DISPLAY XAUTHORITY WAYLAND_DISPLAY
+            export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland LIBGL_ALWAYS_SOFTWARE=1
+            kwin_wayland --virtual --socket rqs-acceptance --width 1024 --height 768 > "$HOME/kwin.log" 2>&1 &
+            kwin_pid=$!
+            kded_pid=
+            finish_watcher() {
+              local status=$?
+              trap - EXIT
+              if [[ $status != 0 ]]; then
+                timeout 5s bash -c 'printf "failed\n" > "$1"' _ "$HOME/ready" || true
+              fi
+              if [[ -n "$kded_pid" ]] && jobs -pr | grep -Fxq "$kded_pid"; then
+                kill -TERM "$kded_pid" 2>/dev/null || true
+                wait "$kded_pid" || true
+              fi
+              kill -TERM "$kwin_pid" 2>/dev/null || true
+              wait "$kwin_pid" || true
+              exit "$status"
+            }
+            trap finish_watcher EXIT
+            export WAYLAND_DISPLAY=rqs-acceptance
+            export GTK_A11Y=none GDK_BACKEND=wayland GSK_RENDERER=cairo QT_QPA_PLATFORM=wayland
+            deadline=$((SECONDS + 45))
+            while ! [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; do
+              if ! kill -0 "$kwin_pid" 2>/dev/null || [[ $SECONDS -ge $deadline ]]; then
+                echo 'watcher-probe=virtual-output-unavailable'; exit 1
+              fi
+              sleep 1
+            done
+            protocols=$(timeout 10s wayland-info)
+            [[ $protocols == *"'zwlr_layer_shell_v1'"* ]] || { echo 'watcher-probe=layer-shell-unavailable'; exit 1; }
+            dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE LIBGL_ALWAYS_SOFTWARE GTK_A11Y GDK_BACKEND GSK_RENDERER QT_QPA_PLATFORM
+            if [[ ${2:-supervised} == supervised ]]; then
+              # Isolate D-Bus launch semantics from initialization of the real
+              # Qt client. Check the installed platform plugin's link dependencies
+              # without emitting paths or raw ldd output.
+              mapfile -t plugins < <(dpkg -L libqt6waylandclient6 | grep -E '/platforms/libqwayland[^/]*\.so$')
+              [[ ${#plugins[@]} -gt 0 ]] || { echo 'watcher-probe=qpa-plugin-file-missing'; exit 1; }
+              for plugin in "${plugins[@]}"; do
+                dependencies=$(ldd "$plugin")
+                if [[ $dependencies == *'not found'* ]]; then
+                  echo 'watcher-probe=qpa-plugin-dependency-missing'; exit 1
+                fi
+              done
+              echo 'watcher-probe=qpa-dependencies-confirmed'
+              # Start the installed real service directly in this exact login.
+              # No fallback watcher and no activation retry.
+              [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6) == 'b false' ]] || { echo 'watcher-probe=unexpected-existing-owner'; exit 1; }
+              QT_DEBUG_PLUGINS=1 kded6 > "$HOME/kded.log" 2>&1 &
+              kded_pid=$!
+              owner_deadline=$((SECONDS + 30))
+              while :; do
+                owner=$(timeout 3s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.kde.kded6 2>/dev/null) || { echo 'watcher-probe=owner-query-failed'; exit 1; }
+                [[ $owner == 'b true' ]] && break
+                [[ $owner == 'b false' ]] || { echo 'watcher-probe=invalid-owner-reply'; exit 1; }
+                if ! kill -0 "$kded_pid" 2>/dev/null || [[ $SECONDS -ge $owner_deadline ]]; then
+                  output=$(cat "$HOME/kded.log")
+                  if [[ $output == *'Could not connect to display'* || $output == *'could not connect to display'* ]]; then
+                    echo 'watcher-probe=qt-display-unavailable'
+                  fi
+                  if [[ $output == *'Could not load the Qt platform plugin'* || $output == *'could not load the Qt platform plugin'* ]]; then
+                    echo 'watcher-probe=qt-platform-plugin-unavailable'
+                  fi
+                  if [[ $output == *'Could not find the Qt platform plugin'* || $output == *'could not find the Qt platform plugin'* ]]; then
+                    echo 'watcher-probe=qt-platform-plugin-not-discovered'
+                  fi
+                  if [[ $output == *'Cannot load library'* && $output == *'not found'* ]]; then
+                    echo 'watcher-probe=qt-library-load-failed'
+                  fi
+                  if grep -Eq 'libqwayland\.so"? loaded library[[:space:]]*$' <<< "$output"; then
+                    echo 'watcher-probe=qt-platform-library-loaded'
+                  fi
+                  echo 'watcher-probe=supervised-owner-unavailable'; exit 1
+                fi
+                sleep 1
+              done
+              [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.kded6) == "u $kded_pid" ]] || { echo 'watcher-probe=supervised-owner-mismatch'; exit 1; }
+              echo 'watcher-probe=supervised-start-confirmed'
+            else
+              # The prior busctl probe reproduced an unclassified failure. Use
+              # the same typed D-Bus method with GDBus, which retains the error
+              # name. Do not retry activation or print the raw reply.
+              if reply=$(LC_ALL=C timeout 35s gdbus call --session --timeout 30 \
+                  --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+                  --method org.freedesktop.DBus.StartServiceByName org.kde.kded6 'uint32 0' 2>&1); then
+                [[ $reply == '(uint32 1,)' || $reply == '(uint32 2,)' ]] || { echo 'watcher-probe=unexpected-activation-reply'; exit 1; }
+                echo 'watcher-probe=activation-confirmed'
+              else
+                status=$?
+                case "$reply" in
+                  *'GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown:'*|*'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ServiceNotFound:'*) reason=service-missing ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.TimedOut:'*|*'GDBus.Error:org.freedesktop.DBus.Error.NoReply:'*|*'Timeout was reached'*) reason=activation-timeout ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed:'*) reason=exec-failed ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ChildExited:'*) reason=child-exited ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.ChildSignaled:'*) reason=child-signaled ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.AccessDenied:'*) reason=access-denied ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.InvalidArgs:'*) reason=invalid-arguments ;;
+                  *'GDBus.Error:org.freedesktop.systemd1.'*) reason=systemd-activation-error ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.Failed:'*) reason=dbus-failed ;;
+                  *'GDBus.Error:org.freedesktop.DBus.Error.Spawn.'*) reason=service-launch-failed ;;
+                  *) reason=other-activation-error ;;
+                esac
+                if [[ $status == 124 ]]; then reason=activation-timeout; fi
+                printf 'watcher-probe=%s\n' "$reason"
+                journal=$(journalctl --user -n 80 --no-pager -o cat 2>/dev/null || true)
+                if [[ $journal == *'Could not connect to display'* || $journal == *'could not connect to display'* ]]; then
+                  echo 'watcher-probe=qt-display-unavailable'
+                fi
+                if [[ $journal == *'Could not load the Qt platform plugin'* || $journal == *'could not load the Qt platform plugin'* ]]; then
+                  echo 'watcher-probe=qt-platform-plugin-unavailable'
+                fi
+                exit 1
+              fi
+            fi
+            control_deadline=$((SECONDS + 15))
+            while :; do
+              if modules=$(LC_ALL=C busctl --user --timeout=2 call org.kde.kded6 /kded org.kde.kded6 loadedModules 2>&1); then
+                [[ $modules =~ ^as\ [0-9]+(\ .*)?$ ]] || { echo 'watcher-probe=invalid-control-reply'; exit 1; }
+                break
+              fi
+              if [[ $modules != *'Unknown object'* && $modules != *'Unknown method'* && $modules != *'does not exist'* ]] || [[ $SECONDS -ge $control_deadline ]]; then
+                echo 'watcher-probe=control-unavailable'; exit 1
+              fi
+              sleep 1
+            done
+            if [[ $modules != *'"statusnotifierwatcher"'* ]]; then
+              [[ $(timeout 10s busctl --user call org.kde.kded6 /kded org.kde.kded6 loadModule s statusnotifierwatcher) == 'b true' ]] || { echo 'watcher-probe=module-unavailable'; exit 1; }
+            fi
+            [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixUser s org.kde.StatusNotifierWatcher) == "u $uid" ]] || { echo 'watcher-probe=owner-invalid'; exit 1; }
+            [[ $(timeout 10s busctl --user get-property org.kde.StatusNotifierWatcher /StatusNotifierWatcher org.kde.StatusNotifierWatcher ProtocolVersion) =~ ^i\ [0-9]+$ ]] || { echo 'watcher-probe=protocol-invalid'; exit 1; }
+            if [[ ${2:-supervised} == supervised ]]; then
+              [[ $(timeout 10s busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.StatusNotifierWatcher) == "u $kded_pid" ]] || { echo 'watcher-probe=watcher-process-mismatch'; exit 1; }
+            fi
+            echo 'watcher-probe=watcher-confirmed'
+
+          fi
           printf 'ready\n' > "$HOME/ready"
           IFS= read -r release < "$HOME/release"
           test "$release" = done
           printf 'passed\n' > "$HOME/receipt"
           SESSION
           chmod 0755 "$scratch/session.sh"
-          printf -v command 'sudo -n timeout 90s machinectl shell %q /bin/bash %q' "$account@.host" "$scratch/session.sh"
+          if [[ "$WATCHER_ONLY" == true ]]; then
+            [[ "$WATCHER_LAUNCH" == activation || "$WATCHER_LAUNCH" == supervised ]]
+            printf -v command 'sudo -n timeout 190s machinectl shell %q /bin/bash %q true %q' "$account@.host" "$scratch/session.sh" "$WATCHER_LAUNCH"
+          else
+            printf -v command 'sudo -n timeout 90s machinectl shell %q /bin/bash %q' "$account@.host" "$scratch/session.sh"
+          fi
           # machinectl shell creates a PAM/logind login, but its own exit code
           # is not proof of the inner command's outcome. Use a session receipt.
           script -q -e -c "$command" /dev/null </dev/null &
           session_pid=$!
-          sudo -n timeout 30s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
+          if [[ "$WATCHER_ONLY" == true ]]; then
+            sudo -n timeout 160s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
+          else
+            sudo -n timeout 30s bash -c 'IFS= read -r result < "$1"; test "$result" = ready' _ "$home/ready"
+          fi
           test -n "$(loginctl show-user "$created_uid" -p Sessions --value)"
           state="$(loginctl show-user "$created_uid" -p State --value)"
           [[ "$state" = active || "$state" = online ]]
@@ -143,7 +327,7 @@ jobs:
 
   installed-migration:
     name: Verify installed 1.0.2 to 1.0.3 migration (virtual Wayland output)
-    if: github.event_name == 'workflow_dispatch' && inputs.artifact_id != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.artifact_id != '' && !inputs.watcher_only
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     permissions:
