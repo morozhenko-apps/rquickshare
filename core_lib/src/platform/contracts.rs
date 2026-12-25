@@ -8,6 +8,62 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
+/// Held outgoing read-only source file authority.
+///
+/// Protocol-relative names never authorize reopening a path or substituting another
+/// filesystem object after acquisition.
+pub(crate) trait SendSourceFileContract {
+    fn relative_name(&self) -> &str;
+    fn size(&self) -> u64;
+    fn memory_bytes(&self) -> u64;
+    fn read_chunk_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize>;
+}
+
+/// Held outgoing selection authority with validated unique protocol-relative names.
+pub(crate) trait SendSelectionContract {
+    type File: SendSourceFileContract;
+
+    fn files(&self) -> &[Self::File];
+    fn total_bytes(&self) -> u64;
+    fn supports_held_read_authority(&self) -> bool;
+}
+
+#[cfg(target_os = "linux")]
+impl SendSourceFileContract for crate::file_source::OpenedFile {
+    fn relative_name(&self) -> &str {
+        self.relative_name()
+    }
+
+    fn size(&self) -> u64 {
+        self.size()
+    }
+
+    fn memory_bytes(&self) -> u64 {
+        self.memory_bytes()
+    }
+
+    fn read_chunk_at(&self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+        self.read_chunk_at(offset, buffer)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl SendSelectionContract for crate::file_source::OpenedSelection {
+    type File = crate::file_source::OpenedFile;
+
+    fn files(&self) -> &[Self::File] {
+        self.files()
+    }
+
+    fn total_bytes(&self) -> u64 {
+        self.total_bytes()
+    }
+
+    fn supports_held_read_authority(&self) -> bool {
+        true
+    }
+}
+
 /// Held receive destination authority.
 ///
 /// A canonical path string alone cannot stand in for held destination authority;
