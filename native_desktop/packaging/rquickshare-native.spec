@@ -2,7 +2,7 @@ Name:           rquickshare-native
 Version:        %{native_version}
 Release:        %{native_revision}%{?dist}
 Summary:        Native nearby file and text sharing
-License:        GPL-3.0-only
+License:        GPL-3.0-only AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0 AND ISC AND MIT AND MPL-2.0 AND Unicode-3.0 AND Unicode-DFS-2016 AND (0BSD OR Apache-2.0 OR MIT) AND (Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT) AND (Apache-2.0 OR BSD-2-Clause OR MIT) AND (Apache-2.0 OR BSD-3-Clause OR MIT) AND (Apache-2.0 OR BSD-3-Clause) AND (Apache-2.0 OR BSL-1.0) AND (Apache-2.0 OR MIT OR Zlib) AND (Apache-2.0 OR MIT) AND (BSD-3-Clause OR MIT) AND (LGPL-2.1-or-later OR MPL-2.0) AND (MIT OR Unlicense)
 URL:            https://github.com/morozhenko-apps/rquickshare
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
@@ -48,6 +48,8 @@ candidate; no other desktop/session combination is implied.
 %autosetup -n %{name}-%{version}
 
 %build
+# Revalidate the exact locked and vendored dependency notices offline before compilation.
+python3 scripts/native_rpm_licenses.py verify
 # Keep the distribution hardening flags, but exclude debug sections before hashing.
 export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 cargo build --offline --locked --release --manifest-path core_lib/Cargo.toml --bin rquickshare-daemon
@@ -80,6 +82,7 @@ unset DPKG_ROOT
 
 %files
 %license /usr/share/licenses/%{name}/LICENSE
+%license /usr/share/licenses/%{name}/THIRD_PARTY_LICENSES.txt
 %doc /usr/share/doc/%{name}/README.md
 /usr/bin/rquickshare
 /usr/libexec/rquickshare-daemon

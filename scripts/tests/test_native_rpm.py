@@ -36,6 +36,7 @@ class FedoraNativePayloadTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE((stage/name).stat().st_mode), 0o755)
             self.assertEqual((stage/rpm.META).read_bytes(), rpm.metadata())
             self.assertTrue((stage/rpm.LICENSE_RPM).is_file())
+            self.assertEqual((stage/rpm.LICENSE_DEPENDENCIES).read_bytes(), rpm.licenses.BUNDLE.read_bytes())
             self.assertFalse((stage/rpm.LICENSE_DOC).exists())
             self.assertEqual(rpm.FILES[rpm.META], rpm.deb.FILES[rpm.META])
 
@@ -54,7 +55,7 @@ class FedoraNativePayloadTests(unittest.TestCase):
                     rpm.stage(stage, workers)
 
     def test_given_wrong_payload_when_verified_then_fail_closed(self):
-        for variant in ("extra", "missing", "mode", "altered-worker", "metadata", "manifest", "symlink"):
+        for variant in ("extra", "missing", "mode", "altered-worker", "metadata", "manifest", "license", "missing-license", "symlink"):
             with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temp:
                 stage, workers = self.fixture(Path(temp)); rpm.stage(stage, workers)
                 worker=stage/rpm.deb.READY_WORKERS[0]
@@ -64,6 +65,8 @@ class FedoraNativePayloadTests(unittest.TestCase):
                 elif variant == 'altered-worker': worker.write_bytes(worker.read_bytes()+b'x')
                 elif variant == 'metadata': (stage/rpm.META).write_text('bad')
                 elif variant == 'manifest': (stage/rpm.deb.READY_MANIFEST).write_text('bad')
+                elif variant == 'license': (stage/rpm.LICENSE_DEPENDENCIES).write_text('bad')
+                elif variant == 'missing-license': (stage/rpm.LICENSE_DEPENDENCIES).unlink()
                 else:
                     worker.unlink(); worker.symlink_to(workers[rpm.deb.READY_WORKERS[0]])
                 with self.assertRaises(ValueError):
@@ -77,6 +80,8 @@ class FedoraNativePayloadTests(unittest.TestCase):
             script=(rpm.deb.ASSETS/name).read_text().split('\n',1)[1].replace('%','%%').rstrip()
             self.assertIn(script, spec)
         self.assertIn('%posttrans -p /bin/sh\n# Same readiness',spec)
+        self.assertIn('python3 scripts/native_rpm_licenses.py verify', spec)
+        self.assertIn('%license /usr/share/licenses/%{name}/THIRD_PARTY_LICENSES.txt', spec)
         self.assertIn('%postun -p /bin/sh\n[ "$1" = 0 ] || exit 0',spec)
         self.assertNotIn('postinst-1.0.3',spec)
         self.assertNotIn('systemctl',spec)
