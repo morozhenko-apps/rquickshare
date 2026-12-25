@@ -65,6 +65,8 @@ def object_for(key, source, mutable=False):
 def content_type(source):
     if source.name.endswith(".deb"):
         return "application/vnd.debian.binary-package"
+    if source.name.endswith(".rpm"):
+        return "application/x-rpm"
     if source.name.endswith(".gpg"):
         return "application/pgp-keys"
     if source.name.endswith(".gz"):
@@ -173,9 +175,13 @@ def put_observed(store, item, observed):
 
 
 def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, public_verify=public_readback,
-            *, frozen=False):
+            *, frozen=False, extra_immutable=()):
     # Validate all signatures, package bytes and previous authority before storage IO.
     objects, active = publication(snapshot, keyring, fingerprint, previous, now)
+    apt.require(all(item.cache == IMMUTABLE for item in extra_immutable) and
+                len({item.key for item in objects + list(extra_immutable)}) == len(objects) + len(extra_immutable),
+                "Unexpected immutable release inventory")
+    objects.extend(extra_immutable)
     current = store.inspect(ACTIVE, 32768, retain=True)
     already_current = matches(current, active)
     if not already_current:
@@ -228,7 +234,7 @@ def publish(snapshot, keyring, fingerprint, store, previous=None, now=None, publ
     return active.sha256
 
 
-def manifest_from_state(snapshot, state, commit, *, schema=2):
+def manifest_from_state(snapshot, state, commit, *, schema=2, fedora_rpm=None):
     apt.require(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}", commit), "Expected exact source commit")
     version, revision = state["version"].rsplit("-", 1)
     import native_release_tag
@@ -245,10 +251,16 @@ def manifest_from_state(snapshot, state, commit, *, schema=2):
     value = {"schema": schema, "product": "rQuickShare", "version": version,
              "revision": int(revision), "tag": tag, "commit": commit}
     if schema == 1:
+        apt.require(fedora_rpm is None, "Legacy pointer cannot advertise RPM")
         return value | {"files": {"linux": legacy}}
     apt.require(schema == 2, "Unsupported latest manifest schema")
+    if fedora_rpm is not None:
+        files.append({"platform": "linux", "arch": "x64", "flavor": "desktop", "format": "rpm",
+                      "url": BASE + fedora_rpm.key, "sha256": fedora_rpm.sha256, "size": fedora_rpm.size})
     value |= {"published_at": None, "release_notes": None, "files": files}
-    parse_public_manifest((json.dumps(value, indent=2, sort_keys=True) + "\n").encode(), "rQuickShare")
+    enabled = None if fedora_rpm is None else {("linux", "x64", "desktop", "rpm")}
+    parse_public_manifest((json.dumps(value, indent=2, sort_keys=True) + "\n").encode(), "rQuickShare",
+                          enabled_optional=enabled)
     return value
 
 
@@ -292,11 +304,50 @@ def parse_latest(data):
     return row
 
 
+def fedora_release_objects(root, version, revision):
+    from native_release_transport import fedora_inventory, fedora_names
+    inventory = fedora_inventory(root, version, str(revision))
+    objects = [object_for("linux/" + name, root / name) for name in sorted(inventory)]
+    apt.require(all(inventory[item.source.name] == {"sha256": item.sha256, "size": item.size}
+                    for item in objects), "Fedora package inventory changed")
+    rpm_name, _ = fedora_names(version, str(revision))
+    rpm = next(item for item in objects if item.source.name == rpm_name)
+    return objects, rpm
+
+
+def verify_accepted_pointer(row, snapshot, state, commit, store, public_verify=public_readback):
+    """APT authority binds only DEB; independently authenticate retained RPM identities."""
+    expected = manifest_from_state(snapshot, state, commit, schema=row["schema"])
+    if row["schema"] == 1:
+        apt.require(row == expected, "Previous latest differs from signed package identity")
+        return
+    debs = [entry for entry in row["files"] if entry["format"] == "deb"]
+    apt.require(row | {"files": debs} == expected, "Previous latest differs from signed package identity")
+    for entry in row["files"]:
+        if entry["format"] != "rpm":
+            continue
+        key = entry["url"].removeprefix(BASE)
+        item = Object(key, Path(key), entry["sha256"], entry["size"], IMMUTABLE, "application/x-rpm")
+        checksum = (item.sha256 + "  " + item.key.rsplit("/", 1)[-1] + "\n").encode("ascii")
+        sidecar = Object(key + ".sha256", Path(key + ".sha256"), hashlib.sha256(checksum).hexdigest(),
+                         len(checksum), IMMUTABLE, "text/plain; charset=utf-8")
+        for obj in (item, sidecar):
+            apt.require(store is not None and matches(store.inspect(obj.key, obj.size), obj),
+                        "Retained RPM conflicts with accepted public identity")
+            public_verify(obj)
+
+
 def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, receipt,
-                    previous=None, now=None, public_verify=public_readback, *, frozen_latest=UNFROZEN):
+                    previous=None, now=None, public_verify=public_readback, *, frozen_latest=UNFROZEN,
+                    fedora=None):
     apt.require(type(run_id) is int and run_id > 0, "Expected positive release run")
     apt.require(not receipt.exists(), "Publication receipt already exists")
     state, manifest, refresh = admit_latest_manifest(snapshot, keyring, fingerprint, commit, previous, now)
+    extra = []
+    if fedora is not None:
+        apt.require(not refresh, "Index refresh may not introduce Fedora packages")
+        extra, rpm = fedora_release_objects(fedora, manifest["version"], manifest["revision"])
+        manifest = manifest_from_state(snapshot, state, commit, fedora_rpm=rpm)
     proofs = {}
     def verify_public(item):
         proofs[item.key] = public_verify(item)
@@ -314,11 +365,9 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
                 raise Conflict("Refresh requires an existing accepted latest manifest")
             try:
                 prior = parse_latest(observed.data)
-                expected = manifest_from_state(snapshot, state, commit, schema=prior["schema"])
+                verify_accepted_pointer(prior, snapshot, state, commit, store, public_verify)
             except (ValueError, TypeError) as error:
-                raise Conflict("Invalid accepted refresh pointer") from error
-            if prior != expected:
-                raise Conflict("Refresh latest manifest differs from signed package identity")
+                raise Conflict("Refresh latest manifest differs from signed package identity") from error
             path.write_bytes(observed.data)
             item = object_for("latest.json", path, mutable=True)
             if not matches(observed, item):
@@ -337,7 +386,8 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
             candidate = object_for(ACTIVE, snapshot / ACTIVE, mutable=True)
             if not identity_matches(observed, frozen_latest) and not (matches(observed, item) and matches(active, candidate)):
                 raise Conflict("Latest manifest conflicts with frozen baseline")
-        publish(snapshot, keyring, fingerprint, store, previous, now, verify_public, frozen=frozen)
+        publish(snapshot, keyring, fingerprint, store, previous, now, verify_public, frozen=frozen,
+                extra_immutable=extra)
         files = [proofs[key] for key in sorted(proofs) if key.endswith((".deb", ".deb.sha256"))]
         if frozen:
             if not matches(store.inspect(ACTIVE, 32768, retain=True), candidate):
@@ -357,6 +407,9 @@ def publish_release(snapshot, keyring, fingerprint, store, commit, run_id, recei
     result = {"schema": 1, "product": "rQuickShare", "base_url": BASE,
               "version": manifest["version"], "revision": manifest["revision"], "commit": commit,
               "latest": latest, "artifacts": [{"name": "native-package", "run_id": run_id, "files": files}]}
+    if extra:
+        result["artifacts"].append({"name": "native-fedora-package", "run_id": run_id,
+                                    "files": [proofs[obj.key] for obj in extra]})
     receipt.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return result
 

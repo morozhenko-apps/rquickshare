@@ -33,7 +33,7 @@ class PublicReleaseManifestTests(unittest.TestCase):
             'CFVigil': {'linux/cfvigil_1.2.3_amd64.deb', 'linux/CFVigil-1.2.3-linux-x64.AppImage', 'windows/CFVigil-Setup-1.2.3-win-x64.exe', 'linux/CFVigil-1.2.3-linux-x64.tar.gz', 'linux/cf-vigil-1.2.3-1.x86_64.rpm'},
             'ArcVault': {'linux/ArcVault-1.2.3-linux-amd64.deb', 'windows/ArcVault-Setup-1.2.3-win-x64.exe'},
             'Picturix': {'linux/Picturix-1.2.3-linux-x64.AppImage', 'linux/Picturix-CLI-1.2.3-linux-x64.tar.gz', 'windows/Picturix-Setup-1.2.3-win-x64.exe', 'macos/Picturix-1.2.3-macos-x64.dmg', 'macos/Picturix-1.2.3-macos-arm64.dmg'},
-            'rQuickShare': {'linux/rquickshare-native_1.2.3-2_amd64.deb', 'linux/rquickshare-native_1.2.3-2_arm64.deb'},
+            'rQuickShare': {'linux/rquickshare-native_1.2.3-2_amd64.deb', 'linux/rquickshare-native_1.2.3-2_arm64.deb', 'linux/rquickshare-native-1.2.3-2.fc45.x86_64.rpm'},
         }
         for product in PRODUCTS:
             with self.subTest(product=product):
@@ -87,6 +87,18 @@ class PublicReleaseManifestTests(unittest.TestCase):
                     candidate = fixture(product, True)
                     candidate['files'] = [f for f in candidate['files'] if tuple(f[k] for k in ('platform', 'arch', 'flavor', 'format')) in required.keys() | {key}]
                     self.assertEqual(parse(raw(candidate), product, enabled_optional=[key]), candidate)
+
+    def test_rquickshare_rpm_exact_revision_distro_and_arch(self):
+        value = fixture('rQuickShare', True)
+        rpm = next(f for f in value['files'] if f['format'] == 'rpm')
+        for wrong in ('-3.fc45.x86_64.rpm', '-2.fc44.x86_64.rpm', '-2.fc45.aarch64.rpm', '-2.fc45.src.rpm'):
+            broken = deepcopy(value)
+            next(f for f in broken['files'] if f['format'] == 'rpm')['url'] = rpm['url'].replace('-2.fc45.x86_64.rpm', wrong)
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                parse(raw(broken), 'rQuickShare')
+        without = fixture('rQuickShare')
+        with self.assertRaises(ValueError):
+            parse(raw(without), 'rQuickShare', enabled_optional=[('linux', 'x64', 'desktop', 'rpm')])
 
     def test_invalid_wire_and_metadata(self):
         invalid = [b'', b'\xff', b'{}', b' '*8193, b'{"schema":2,"schema":2}', b'['*2000+b']'*2000]

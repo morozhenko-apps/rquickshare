@@ -446,6 +446,58 @@ class NativeR2Tests(unittest.TestCase):
                 r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a" * 40,
                                    51, receipt, now=self.now, public_verify=public)
 
+    def test_official_fedora_release_and_apt_refresh_preserve_exact_verified_rpm(self):
+        import native_release_transport as transport
+        store = Store()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fedora = root / "fedora"
+            fedora.mkdir()
+            state = apt.verify(self.signed, self.keyring, self.fingerprint, self.now)
+            version, revision = state["version"].rsplit("-", 1)
+            rpm, srpm = transport.fedora_names(version, revision)
+            for name in (rpm, srpm):
+                data = bytes.fromhex("edabeedb") + name.encode()
+                (fedora / name).write_bytes(data)
+                (fedora / (name + ".sha256")).write_text(hashlib.sha256(data).hexdigest() + "  " + name + "\n")
+            public = lambda item: public_proof(store, item)
+            result = r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                                        root/"official.json", now=self.now, public_verify=public,
+                                        frozen_latest=None, fedora=fedora)
+            pointer = store.objects["latest.json"][0]
+            accepted = r2.parse_latest(pointer)
+            self.assertEqual({f["format"] for f in accepted["files"]}, {"deb", "rpm"})
+            self.assertEqual({a["name"]: len(a["files"]) for a in result["artifacts"]},
+                             {"native-package": 2, "native-fedora-package": 4})
+            writes = [event[1] for event in store.events if event[0] == "put"]
+            self.assertLess(writes.index("linux/"+srpm), writes.index(r2.ACTIVE))
+            self.assertLess(writes.index("linux/"+rpm), writes.index(r2.ACTIVE))
+            self.assertEqual(writes[-1], "latest.json")
+            before = len(store.events)
+            r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                               root/"retry.json", now=self.now, public_verify=public,
+                               frozen_latest=None, fedora=fedora)
+            self.assertFalse(any(event[0]=="put" for event in store.events[before:]))
+            before = len(store.events)
+            r2.publish_release(self.next_signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                               root/"refresh.json", previous=self.signed, now=self.now + timedelta(seconds=1),
+                               public_verify=public)
+            self.assertEqual(store.objects["latest.json"][0], pointer)
+            self.assertFalse(any(event[0]=="put" and event[1].endswith((".rpm", ".rpm.sha256"))
+                                 for event in store.events[before:]))
+            for name in (rpm, rpm+".sha256"):
+                key = "linux/"+name
+                original = store.objects[key][0]
+                store.assign(key, b"tampered")
+                before = len(store.events)
+                with self.assertRaises((ValueError, r2.Conflict)):
+                    r2.publish_release(self.next_signed, self.keyring, self.fingerprint, store, "a"*40, 51,
+                                       root/"invalid.json", previous=self.signed, now=self.now+timedelta(seconds=1),
+                                       public_verify=public)
+                self.assertFalse(any(event[0]=="put" for event in store.events[before:]))
+                self.assertFalse((root/"invalid.json").exists())
+                store.assign(key, original)
+
     def test_signed_index_refresh_preserves_exact_legacy_pointer(self):
         store = Store()
         objects, active = r2.publication(self.signed, self.keyring, self.fingerprint, now=self.now)

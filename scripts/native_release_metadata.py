@@ -9,13 +9,13 @@ import tempfile
 import time
 
 from native_release_tag import tag_from_version
-from native_release_transport import notes_for, package_name
+from native_release_transport import notes_for, package_name, fedora_names
 
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 BASE = "https://download.morozhenko.com/dist/rQuickShare/linux/"
 
 
-def body(version, revision, note):
+def body(version, revision, note, *, fedora=False):
     # Preserve the existing release-specific compatibility and limitation notices.
     historical = ""
     if version == "0.9.0":
@@ -30,10 +30,17 @@ def body(version, revision, note):
             "unverified peer routes is not implemented (https://github.com/morozhenko-apps/rquickshare/issues/16). "
             "Neither issue is claimed fixed. Each incoming transfer still requires explicit consent."
         )
+    rpm_link = ""
+    if fedora:
+        rpm, srpm = fedora_names(version, revision)
+        rpm_link = (f"Fedora 45 x86_64 (native KDE Wayland package): {BASE}{rpm}\n"
+                    f"Corresponding Fedora source RPM: {BASE}{srpm}\n"
+                    f"Fedora checksums: {BASE}{rpm}.sha256 and {BASE}{srpm}.sha256\n")
     return (
         note + "\n\n"
         "Independent fork of Martichou/rquickshare (GPLv3). Ubuntu 26.04 amd64.\n"
         f"Download this release (DEB): {BASE}{package_name(version, revision)}\n"
+        + rpm_link +
         "The signed flat APT archive uses the same package bytes.\n"
         "Latest supported download: https://morozhenko.com/rquickshare/install/linux\n"
         "No Arch Linux package is provided. Windows and macOS are not shipped. No GitHub binary attachments."
@@ -79,12 +86,12 @@ def read(call, repo, tag, title, expected_body):
     return True
 
 
-def deliver(call, repo, version, revision, note):
+def deliver(call, repo, version, revision, note, *, fedora=False):
     if not REPO.fullmatch(repo):
         raise ValueError("Invalid repository identity")
     tag = tag_from_version(version)
     title = "rQuickShare Native " + version
-    expected = body(version, revision, note)
+    expected = body(version, revision, note, fedora=fedora)
     if read(call, repo, tag, title, expected):
         return
     with tempfile.TemporaryDirectory(prefix="rqs-notes-") as temp:
@@ -116,10 +123,12 @@ def main():
     parser.add_argument("--repository", required=True)
     parser.add_argument("--version", required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--fedora", action="store_true")
     parser.add_argument("--notes", type=Path, default=Path("release/notes.json"))
     args = parser.parse_args()
     try:
-        deliver(gh, args.repository, args.version, args.revision, notes_for(args.notes, args.version)["en"])
+        deliver(gh, args.repository, args.version, args.revision, notes_for(args.notes, args.version)["en"],
+                fedora=args.fedora)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         # Only fixed diagnostic categories are safe for public CI logs.
         safe = {

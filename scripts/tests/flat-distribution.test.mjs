@@ -24,18 +24,18 @@ test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_
   assert.match(workflow,/environment: apt-release/);
   assert.ok(!workflow.includes('uses: ./.github/workflows/mode-b.yml'), 'release must not invoke pre-release Mode B');
   assert.match(workflow,/--receipt "\$RUNNER_TEMP\/publication-receipt.json"/);
-  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt, publish, github-release\]/);
-  assert.match(workflow,/needs: \[admission, package, build-gate\]/);
-  assert.match(workflow,/needs: \[admission, package, build-gate, sign-apt\]/);
+  assert.match(workflow,/needs: \[admission, package, fedora-package, build-gate, sign-apt, publish, github-release\]/);
+  assert.match(workflow,/needs: \[admission, package, fedora-package, build-gate\]/);
+  assert.match(workflow,/needs: \[admission, package, fedora-package, build-gate, sign-apt\]/);
   assert.match(workflow,/native_signed_transport\.py freeze/);
   assert.match(workflow,/native_signed_transport\.py deliver/);
   assert.match(workflow,/native_release_transport\.py create/);
   assert.match(workflow,/native_release_transport\.py verify/);
   assert.match(workflow,/native_release_metadata\.py/);
-  assert.equal((workflow.match(/artifact-ids:/g)||[]).length,6);
+  assert.equal((workflow.match(/artifact-ids:/g)||[]).length,9);
   assert.match(workflow,/scripts\/cleanup-published-artifacts.mjs/);
   assert.match(workflow,/retention-days: 1/);
-  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,3);
+  assert.equal((workflow.match(/^\s+(?:-\s+)?uses:\s+actions\/upload-artifact@/gm)||[]).length,4);
   assert.doesNotMatch(workflow,/name: unsigned-apt/);
   assert.doesNotMatch(workflow,/infra\/native-download|wrangler|pool\/main|dists\/|gh release upload|apt-enrollment/);
   assert.equal(existsSync(new URL("../../infra/native-download",import.meta.url)),false);
@@ -48,6 +48,34 @@ test("Given_a_flat_release_When_workflow_is_inspected_Then_tag_signing_readback_
   assert.ok(!refresh.includes("git checkout --detach"));
   assert.doesNotMatch(refresh,/^  schedule:/m);
   assert.doesNotMatch(refresh,/snapshots\/|pool\/|dists\//);
+});
+
+test("Given_official_Fedora_receipt_When_cleanup_runs_Then_all_four_archives_require_exact_proof",async()=>{
+  const full=receipt();
+  full.artifacts.push({name:"native-fedora-package",run_id:51,files:
+    ["x86_64.rpm","x86_64.rpm.sha256","src.rpm","src.rpm.sha256"].map(
+      suffix=>proof(BASE+"linux/rquickshare-native-0.9.0-1.fc45."+suffix))});
+  const all=expected();
+  all.ids["native-fedora-package"]=105;
+  validateR2Receipt(full);
+  for (const bad of [receipt(),...full.artifacts[1].files.map((_,index)=>{
+    const corrupt=structuredClone(full);corrupt.artifacts[1].files.splice(index,1);return corrupt;
+  })]){
+    let calls=0;
+    await assert.rejects(deletePublishedArtifacts(bad,all,"fixture",async()=>{calls++;throw Error("forbidden");}));
+    assert.equal(calls,0);
+  }
+  let artifacts=Object.entries(all.ids).map(([name,id])=>({name,id,workflow_run:{id:51,head_sha:COMMIT}}));
+  const deleted=[];
+  const request=async(url,options={})=>{
+    if(options.method==="DELETE"){
+      const id=Number(url.split("/").pop());deleted.push(id);artifacts=artifacts.filter(x=>x.id!==id);
+      return {status:204};
+    }
+    return {status:200,json:async()=>({artifacts})};
+  };
+  assert.equal(await deletePublishedArtifacts(full,all,"fixture",request),4);
+  assert.deepEqual(new Set(deleted),new Set(Object.values(all.ids)));
 });
 
 test("Given_malformed_receipts_When_cleanup_is_requested_Then_no_GitHub_request_is_made",async()=>{
