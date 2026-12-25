@@ -76,15 +76,16 @@ jobs:
           fi
           test "$(bash scripts/ci-core-test-groups.sh list | wc -l)" -eq 8
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # actions/setup-node@v7
+        with:
+          node-version: 26.13.0
+
       - name: Offline Python contract tests with pinned publication dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/native-publication-python"
           "$RUNNER_TEMP/native-publication-python/bin/python" -m pip install -r scripts/requirements-ci.txt
           "$RUNNER_TEMP/native-publication-python/bin/python" -m unittest discover -s scripts/tests -v
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # actions/setup-node@v7
-        with:
-          node-version: 26.13.0
       - name: Flat distribution and receipt cleanup contracts
         run: node --test scripts/tests/*.test.mjs
 
