@@ -123,6 +123,63 @@ test("Given an unsupported event or unchanged PR merge Then no successful admiss
   }
 });
 
+function historyReconciliation(kind) {
+  const cwd = mkdtempSync(join(tmpdir(), "rquickshare-history-scope-"));
+  try {
+    git(cwd, "init", "-q", "-b", "main");
+    writeFileSync(join(cwd, "base.txt"), "base\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "base");
+    git(cwd, "checkout", "-qb", "release");
+    writeFileSync(join(cwd, "history.txt"), "historical\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "historical change");
+    if (kind !== "source_tree_differs") {
+      git(cwd, "revert", "--no-edit", "HEAD");
+    }
+    git(cwd, "checkout", "-q", "main");
+    writeFileSync(join(cwd, "dev.txt"), "development\n");
+    git(cwd, "add", "-A");
+    git(cwd, "commit", "-qm", "development");
+    git(cwd, "checkout", "-qb", "reconcile");
+    if (kind === "source_tree_differs") {
+      git(cwd, "merge", "--no-ff", "--no-commit", "release");
+      rmSync(join(cwd, "history.txt"));
+      git(cwd, "add", "-A");
+      git(cwd, "commit", "-qm", "discard distinct source content");
+    } else {
+      git(cwd, "merge", "--no-ff", "-qm", "reconcile release history", "release");
+    }
+    if (kind === "wrong_first_parent") {
+      git(cwd, "checkout", "-q", "main");
+      git(cwd, "commit", "--allow-empty", "-qm", "new target history");
+    }
+    git(cwd, "checkout", "-q", "main");
+    git(cwd, "merge", "--no-ff", "-qm", "test merge", "reconcile");
+    const output = join(cwd, "ci-output.txt");
+    const result = spawnSync("bash", [classifier], { cwd, encoding: "utf8",
+      env: { ...process.env, GITHUB_EVENT_NAME: "pull_request", GITHUB_OUTPUT: output } });
+    return { status: result.status, stderr: result.stderr,
+      outputs: result.status === 0 ? readFileSync(output, "utf8") : null };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test("Given verified tree-identical branch history reconciliation When classified Then both suites run", () => {
+  const result = historyReconciliation("valid");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.outputs, "preflight=true\ngtk=true\n");
+});
+
+test("Given tree-identical but unverified history When classified Then admission fails", () => {
+  for (const kind of ["source_tree_differs", "wrong_first_parent"]) {
+    const result = historyReconciliation(kind);
+    assert.notEqual(result.status, 0, kind);
+    assert.equal(result.outputs, null);
+  }
+});
+
 test("Given missing job output When classified Then no successful admission is produced", () => {
   const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_dispatch" };
   delete env.GITHUB_OUTPUT;
