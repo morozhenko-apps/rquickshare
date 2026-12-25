@@ -44,7 +44,7 @@ Keep one repository and one Rust application service. Introduce internal boundar
 
 Positioned file reads and writes go through shared helpers. Unix, including the Linux default, uses `FileExt` and does not move the file cursor. Windows uses the standard positioned calls. Linux-only services, safe directory authority and the D-Bus daemon stay behind `target_os = "linux"`.
 
-Internal Stage 2 contracts under `core_lib/src/platform` resolve five-axis capabilities and define portable boundaries for held receive destination authority, single-writer settings persistence and single-owner service commands/events behind the existing Linux adapters without changing Linux defaults or D-Bus behavior.
+Internal Stage 2 contracts under `core_lib/src/platform` resolve five-axis capabilities and define portable boundaries for held outgoing source authority, held receive destination authority, single-writer settings persistence and single-owner service commands/events behind the existing Linux adapters without changing Linux defaults or D-Bus behavior.
 
 A discovery observation identifies a route, not a trusted device. Bind each session to its selected peer evidence, route, payload and recipient outcome. Verify equivalence before grouping routes or changing transport. Reject stale commands after cancellation, owner replacement or session expiry. Preserve the existing identity and consent rules above.
 
