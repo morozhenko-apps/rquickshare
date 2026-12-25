@@ -130,9 +130,21 @@ export async function deletePublishedArtifacts(receipt, expected, token, request
   const approved = selectApproved(await listRunArtifacts(runId, token, request));
   let removed = 0;
   const confirmed = new Set();
+  const headers = {Authorization:"Bearer " + token,Accept:"application/vnd.github+json"};
+  const artifactUrl = id => "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id;
+  // A partial listing cannot establish absence: independently prove all
+  // omitted frozen IDs absent before making any destructive requests.
+  const listedIds = new Set(approved.map(({id}) => id));
+  for (const name of names) {
+    const id = expected.ids[name];
+    if (listedIds.has(id)) continue;
+    const readback = await request(artifactUrl(id), {method:"GET", headers, redirect:"error"});
+    if (readback.status !== 404)
+      throw Error("Exact artifact missing from listing without confirmed absence");
+    confirmed.add(id);
+  }
   for (const {id} of approved) {
-    const url = "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id;
-    const headers = {Authorization:"Bearer " + token,Accept:"application/vnd.github+json"};
+    const url = artifactUrl(id);
     const response = await request(url, {method:"DELETE", headers, redirect:"error"});
     if (response.status !== 204 && response.status !== 404)
       throw Error("GitHub Actions artifact cleanup failed");

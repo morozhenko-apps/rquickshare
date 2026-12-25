@@ -153,6 +153,7 @@ test("Given_foreign_ambiguous_or_failed_GitHub_state_When_cleanup_runs_Then_it_f
   for(const mode of ["delete-fails","still-listed"]){
     await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(_url,options={})=>{
       if(options.method==="DELETE")return {status:mode==="delete-fails"?503:204};
+      if(options.method==="GET" && !_url.endsWith("/101"))return {status:404};
       return {status:200,json:async()=>({artifacts:[original]})};
     }),mode==="delete-fails"?/cleanup failed/:/absence not confirmed/);
   }
@@ -204,10 +205,11 @@ test("Given_unconfirmed_exact_readback_When_cleanup_runs_Then_it_fails_without_r
         calls.push("LIST");
         return {status:200,json:async()=>({artifacts:[original]})};
       }
-      calls.push(options.method);
+      calls.push(options.method+":"+url.split("/").pop());
+      if(options.method==="GET" && !url.endsWith("/101"))return {status:404};
       return {status:options.method==="DELETE"?204:status};
     }),/absence not confirmed/);
-    assert.deepEqual(calls,["LIST","DELETE","GET"],String(status));
+    assert.deepEqual(calls,["LIST","GET:103","GET:104","DELETE:101","GET:101"],String(status));
   }
 });
 
@@ -219,17 +221,16 @@ test("Given_a_concurrent_deletion_When_DELETE_and_exact_GET_return_404_Then_clea
       calls.push("LIST");
       return {status:200,json:async()=>({artifacts:[original]})};
     }
-    calls.push(options.method);
+    calls.push(options.method+":"+url.split("/").pop());
     return {status:404};
   };
   assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),0);
-  assert.deepEqual(calls,["LIST","DELETE","GET","LIST"]);
+  assert.deepEqual(calls,["LIST","GET:103","GET:104","DELETE:101","GET:101","LIST"]);
 });
 
-test("Given_confirmed_deletion_When_final_listing_has_unconfirmed_or_mismatched_target_Then_cleanup_fails_closed",async()=>{
+test("Given_confirmed_absence_When_final_listing_has_mismatched_target_Then_cleanup_fails_closed",async()=>{
   const original={id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}};
   for(const [final,error] of [
-    [[{id:103,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}}],/Unconfirmed/],
     [[{...original,id:999}],/different build/],
     [[{...original,name:"other-build"}],/different build/],
     [[{...original,workflow_run:{id:52,head_sha:COMMIT}}],/different build/],
@@ -246,6 +247,38 @@ test("Given_confirmed_deletion_When_final_listing_has_unconfirmed_or_mismatched_
       calls.push(options.method+":"+url.split("/").pop());
       return {status:options.method==="DELETE"?204:404};
     }),error);
-    assert.deepEqual(calls,["LIST","DELETE:101","GET:101","LIST"]);
+    assert.deepEqual(calls,["LIST","GET:103","GET:104","DELETE:101","GET:101","LIST"]);
   }
+});
+
+test("Given_missing_frozen_ID_When_exact_readback_cannot_confirm_absence_Then_no_DELETE_is_made",async()=>{
+  const original={id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}};
+  for(const status of [200,403,429,500]){
+    const calls=[];
+    await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(url,options={})=>{
+      if(url.includes("/actions/runs/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:[original]})};
+      }
+      calls.push(options.method+":"+url.split("/").pop());
+      return {status};
+    }),/missing from listing without confirmed absence/);
+    assert.deepEqual(calls,["LIST","GET:103"]);
+  }
+});
+
+test("Given_initially_omitted_IDs_are_independently_absent_When_stale_final_rows_appear_Then_cleanup_succeeds",async()=>{
+  const listing=Object.entries(expected().ids).map(([name,id])=>({name,id,workflow_run:{id:51,head_sha:COMMIT}}));
+  const calls=[];
+  let lists=0;
+  const request=async(url,options={})=>{
+    if(url.includes("/actions/runs/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:++lists===1?[listing[0]]:listing})};
+    }
+    calls.push(options.method+":"+url.split("/").pop());
+    return {status:options.method==="DELETE"?204:404};
+  };
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),1);
+  assert.deepEqual(calls,["LIST","GET:103","GET:104","DELETE:101","GET:101","LIST"]);
 });
