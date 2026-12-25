@@ -374,7 +374,7 @@ class WorkflowContract(unittest.TestCase):
         self.assertNotIn("--nogpgcheck", script)
         self.assertIn("--checksig --verbose", script)
         self.assertIn("--from-repo=", script)
-        self.assertIn("--setopt=system_cachedir=", script)
+        self.assertIn('--setopt="system_cachedir=', script)
         self.assertEqual(script.count('check_cached_rpm "$work/cache" "$name" "$sha"'), 2)
         self.assertEqual(script.count("native_rpm.py verify-installed"), 2)
         self.assertIn("rpm -qp --qf", script)
