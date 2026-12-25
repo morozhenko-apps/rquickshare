@@ -389,12 +389,45 @@ def first_submit(manifest, filename, data, login, token, *, request=request_json
             "revision": manifest["revision"], "build_id": row["id"], "provider_state": state}
 
 
+def verify_source_upload(run_id, build_id, *, admit_release=admit, request=request_json,
+                         opener=open_exact):
+    """Read the exact succeeded provider source; never authorize another POST."""
+    require(type(build_id) is int and 0 < build_id <= 9007199254740991, "provider-build-id")
+    raw, manifest, _ = admit_release(run_id)
+    sha = source_checksum(manifest, opener=opener)
+    project_read(request)
+    result = release_status(manifest, list_builds(request))
+    require(result == {"version": manifest["version"], "revision": manifest["revision"],
+                       "build_id": build_id, "state": "built_unverified"}, "provider-build-not-succeeded")
+    row = build_identity(request(f"/build/{build_id}"))
+    source = row.get("source_package")
+    expected_url = ("https://download.copr.fedorainfracloud.org/results/"
+                    f"{OWNER}/{PROJECT}/srpm-builds/{build_id}/{names(manifest)[1]}")
+    require(row["id"] == build_id and row["state"] == "succeeded" and
+            isinstance(source, dict) and source.get("name") == PACKAGE and
+            source.get("version") == provider_version(manifest) and source.get("url") == expected_url,
+            "provider-source-identity")
+    digest = hashlib.sha256()
+    size = 0
+    with opener(expected_url) as response:
+        while chunk := response.read(1024 * 1024):
+            size += len(chunk)
+            require(size <= MAX_SOURCE, "provider-source-size")
+            digest.update(chunk)
+    require(size > 0 and digest.hexdigest() == sha, "provider-source-sha")
+    require(pointer(opener) == raw and source_checksum(manifest, opener=opener) == sha,
+            "release-changed")
+    return result | {"state": "source_verified", "tag": manifest["tag"],
+                     "commit": manifest["commit"], "srpm_sha256": sha}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("prepare", "status", "first-submit"))
+    parser.add_argument("command", choices=("prepare", "status", "first-submit", "verify-source"))
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--expected-sha")
+    parser.add_argument("--build-id", type=int)
     args = parser.parse_args()
     try:
         if args.command == "prepare":
@@ -403,6 +436,8 @@ def main():
             _, manifest, _ = admit(args.run_id)
             project_read()
             result = release_status(manifest, list_builds())
+        elif args.command == "verify-source":
+            result = verify_source_upload(args.run_id, args.build_id)
         else:
             require(os.environ.get("GITHUB_REF") == "refs/heads/master" and
                     os.environ.get("GITHUB_RUN_ATTEMPT") == "1" and
