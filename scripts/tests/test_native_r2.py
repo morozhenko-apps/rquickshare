@@ -430,6 +430,13 @@ class NativeR2Tests(unittest.TestCase):
             self.assertEqual(sum(key.endswith(".deb") for key in store.objects), 1)
             self.assertEqual(result["artifacts"][0]["name"], "native-package")
             self.assertEqual(len(result["artifacts"][0]["files"]), 2)
+            # Real publisher receipt must satisfy the cleanup consumer.
+            root = Path(__file__).resolve().parents[2]
+            subprocess.run(["node", "--input-type=module", "-e",
+                            "import {readFileSync} from 'node:fs';"
+                            "import {validateR2Receipt} from './scripts/cleanup-published-artifacts.mjs';"
+                            "validateR2Receipt(JSON.parse(readFileSync(0,'utf8')));"],
+                           cwd=root, input=receipt.read_text(), text=True, check=True)
             self.assertEqual(json.loads(store.objects["latest.json"][0])["commit"], "a" * 40)
             before = len(store.events)
             r2.publish_release(self.signed, self.keyring, self.fingerprint, store, "a" * 40,
