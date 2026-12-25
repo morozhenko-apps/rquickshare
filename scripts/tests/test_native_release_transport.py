@@ -42,6 +42,39 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.state()
 
+    def test_fedora_transfer_frozen_exact_ids_and_sidecars(self):
+        fedora = self.root / "fedora"
+        fedora.mkdir()
+        rpm, srpm = transport.fedora_names("1.2.3", "1")
+        for name in (rpm, srpm):
+            data = bytes.fromhex("edabeedb") + name.encode()
+            (fedora / name).write_bytes(data)
+            (fedora / (name + ".sha256")).write_text(hashlib.sha256(data).hexdigest() + "  " + name + "\n")
+        def state(artifact_id="43"):
+            return transport.state(self.package,self.notes,"1.2.3","1","a"*40,"51","42",
+                                   fedora=fedora,fedora_id=artifact_id)
+        frozen = self.root / "fedora-manifest.json"
+        value = state()
+        self.assertEqual(value["selected_targets"],["linux-amd64","fedora45-amd64"])
+        self.assertEqual(len(value["platforms"]["fedora45-amd64"]["files"]),4)
+        transport.write_manifest(frozen,value)
+        checksum = transport.digest(frozen)
+        transport.verify_manifest(frozen,checksum,state())
+        with self.assertRaises(ValueError):
+            transport.verify_manifest(frozen,checksum,state("44"))
+        with self.assertRaises(ValueError):
+            state("42")
+        for name in (rpm, srpm, rpm+".sha256", srpm+".sha256"):
+            path=fedora/name
+            old=path.read_bytes()
+            path.unlink()
+            with self.assertRaises(ValueError):
+                state()
+            path.write_bytes(old)
+        (fedora/srpm).write_bytes(b"tamper")
+        with self.assertRaises(ValueError):
+            state()
+
     def test_extra_missing_or_symlink_input_fails(self):
         extra = self.package / "unexpected.json"
         extra.write_text("{}")
@@ -141,6 +174,11 @@ class MetadataTests(unittest.TestCase):
         self.assertIn("issues/16", metadata.body("1.0.0", "1", self.note))
         self.assertIn("issues/8", metadata.body("0.9.0", "1", self.note))
         self.assertNotIn("Neither issue is claimed fixed.", metadata.body("1.2.3", "1", self.note))
+        fedora = metadata.body("1.2.3", "1", self.note, fedora=True)
+        for name in ("rquickshare-native-1.2.3-1.fc45.x86_64.rpm", "rquickshare-native-1.2.3-1.fc45.src.rpm"):
+            self.assertIn(metadata.BASE + name, fedora)
+            self.assertIn(metadata.BASE + name + ".sha256", fedora)
+            self.assertNotIn(name, metadata.body("1.2.3", "1", self.note))
 
     def test_conflict_blocks_mutation(self):
         for changed in ({"body": "conflict"}, {"draft": True}, {"assets": [{}]}, {"published_at": None}):

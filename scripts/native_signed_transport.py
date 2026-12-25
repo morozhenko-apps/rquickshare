@@ -46,7 +46,7 @@ def observed_identity(remote):
     return {"size": remote.size, "sha256": remote.sha256}
 
 
-def check_previous_latest(remote, previous, keyring, fingerprint):
+def check_previous_latest(remote, previous, keyring, fingerprint, store=None):
     if previous is None:
         apt.require(remote is None, "First release conflicts with existing latest manifest")
         return None
@@ -54,8 +54,7 @@ def check_previous_latest(remote, previous, keyring, fingerprint):
     apt.require(identity is not None, "Previous latest manifest missing")
     row = r2.parse_latest(remote.data)
     state = apt.verify_previous(previous, keyring, fingerprint)
-    expected = r2.manifest_from_state(previous, state, row["commit"], schema=row["schema"])
-    apt.require(row == expected, "Previous latest manifest conflicts with authenticated archive")
+    r2.verify_accepted_pointer(row, previous, state, row["commit"], store)
     return identity
 
 
@@ -74,7 +73,7 @@ def freeze(candidate, previous, keyring, fingerprint, commit, version, revision,
     apt.require((active is None if expected is None else r2.matches(active, expected)),
                 "Active archive changed before snapshot freeze")
     latest = check_previous_latest(store.inspect("latest.json", 32768, retain=True),
-                                   previous, keyring, fingerprint)
+                                   previous, keyring, fingerprint, store)
     final = store.inspect(r2.ACTIVE, 32768, retain=True)
     apt.require(observed_identity(final) == observed_identity(active),
                 "Active archive changed during snapshot freeze")
@@ -171,6 +170,7 @@ def main():
     parser.add_argument("--account-id", required=True)
     parser.add_argument("--sha")
     parser.add_argument("--package", type=Path)
+    parser.add_argument("--fedora", type=Path)
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--receipt", type=Path)
     args = parser.parse_args()
@@ -186,7 +186,8 @@ def main():
                                args.keyring, args.fingerprint, args.commit, args.version, args.revision, store)
             previous = args.previous if baseline is not None else None
             r2.publish_release(args.candidate, args.keyring, args.fingerprint, store, args.commit,
-                               args.run_id, args.receipt, previous, frozen_latest=baseline)
+                               args.run_id, args.receipt, previous, frozen_latest=baseline,
+                               fedora=args.fedora)
             print("Frozen signed APT publication verified")
         return 0
     except Exception as error:
