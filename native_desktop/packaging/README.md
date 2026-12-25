@@ -20,8 +20,9 @@ launcher identity. New Debian candidates include the exact component under
 `/usr/share/metainfo/`. Offline source validation checks its identity and
 `appstreamcli` checks its schema; package verification admits only the exact
 source bytes and mode. Authenticated historical Debian releases 1.0.0-1,
-1.0.1-1 and 1.0.2-1 predate this component and retain their original inventory
-only in explicit non-executing historical verification. No existing artifact
+1.0.1-1 and 1.0.2-1 predate this component and may omit it only in
+explicit non-executing historical verification; any present component must
+still match the exact current asset. No existing artifact
 is rewritten or new platform support inferred. Installed verification remains
 a separate acceptance gate.
 
