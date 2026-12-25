@@ -119,13 +119,21 @@ changed by this workflow. Public RPM verification and repository acceptance
 remain separate read-only gates.
 
 The separate read-only publication gate admits the exact successful official
-release and one succeeded COPR build ID. Compare the provider's source RPM
+release and one succeeded COPR build ID. The provider may report the source
+version as `version-revision` (without a distribution suffix) or the exact
+`version-revision.fc45`; both are only metadata representations, not alternative
+RPM identities. Require the exact build-specific source URL and compare its RPM
 bytes with the official immutable R2 source checksum and recheck the release
 pointer before accepting the source. The rebuilt binary is a distinct COPR
 artifact: use its independently observed repository RPM SHA-256 and exact
 public signing-key fingerprint, never the canonical R2 binary digest. Verify
 the signed Fedora 45 repository package, exact NEVRA and source package
-identity, install and reinstall it through DNF in a disposable hosted
+identity. Its canonical repository RPM URL may be served directly or follow
+only the exact COPR repository-to-public-Pulp path mapping, then its official
+HTTPS object storage redirect with a valid presigned query. Require the final
+HTTP 200 without further redirects, do not forward credentials or log the
+signed query, and preserve the package digest and signature gates. Install and
+reinstall it through DNF in a disposable hosted
 container, verify the package-owned payload and readiness receipt against the
 exact released source snapshot, check offline loaders and removal, and retain
 synthetic user data. The gate uses no provider write credentials. It does not
