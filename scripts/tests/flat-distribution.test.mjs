@@ -72,6 +72,9 @@ test("Given_official_Fedora_receipt_When_cleanup_runs_Then_all_four_archives_req
       const id=Number(url.split("/").pop());deleted.push(id);artifacts=artifacts.filter(x=>x.id!==id);
       return {status:204};
     }
+    if (options.method==="GET" && /\/actions\/artifacts\/\d+$/.test(url)) {
+      return {status:artifacts.some(item=>item.id===Number(url.split("/").pop()))?200:404};
+    }
     return {status:200,json:async()=>({artifacts})};
   };
   assert.equal(await deletePublishedArtifacts(full,all,"fixture",request),4);
@@ -119,6 +122,9 @@ test("Given_verified_receipt_When_cleanup_runs_Then_only_exact_source_archive_is
       const id=Number(url.match(/\/artifacts\/(\d+)$/)[1]);deleted.push(id);
       artifacts=artifacts.filter(item=>item.id!==id);return {status:204};
     }
+    if (options.method==="GET" && /\/actions\/artifacts\/\d+$/.test(url)) {
+      return {status:artifacts.some(item=>item.id===Number(url.split("/").pop()))?200:404};
+    }
     return {status:200,json:async()=>({artifacts})};
   };
   assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),3);
@@ -148,7 +154,7 @@ test("Given_foreign_ambiguous_or_failed_GitHub_state_When_cleanup_runs_Then_it_f
     await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(_url,options={})=>{
       if(options.method==="DELETE")return {status:mode==="delete-fails"?503:204};
       return {status:200,json:async()=>({artifacts:[original]})};
-    }),mode==="delete-fails"?/cleanup failed/:/remains/);
+    }),mode==="delete-fails"?/cleanup failed/:/absence not confirmed/);
   }
   let calls=0;
   await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"",async()=>{calls++;}),/Missing Actions-write/);
@@ -170,4 +176,76 @@ test("Exact cleanup requires both destination acceptance and matching manifest i
   assert.equal(calls,0);
   await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",request),/different build/);
   assert.equal(deletes,0);
+});
+
+test("Given_stale_run_listing_When_exact_ID_is_absent_Then_cleanup_succeeds_without_duplicate_deletion",async()=>{
+  const listing=Object.entries(expected().ids).map(([name,id])=>({name,id,workflow_run:{id:51,head_sha:COMMIT}}));
+  const calls=[];
+  const request=async(url,options={})=>{
+    if(url.includes("/actions/runs/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:listing})};
+    }
+    assert.equal(options.redirect,"error");
+    const id=Number(url.split("/").pop());
+    calls.push(options.method+":"+id);
+    return {status:options.method==="DELETE"?204:404};
+  };
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),3);
+  assert.deepEqual(calls,["LIST","DELETE:101","GET:101","DELETE:103","GET:103","DELETE:104","GET:104","LIST"]);
+});
+
+test("Given_unconfirmed_exact_readback_When_cleanup_runs_Then_it_fails_without_repeating_DELETE",async()=>{
+  const original={id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}};
+  for(const status of [200,403,429,500]){
+    const calls=[];
+    await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(url,options={})=>{
+      if(url.includes("/actions/runs/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:[original]})};
+      }
+      calls.push(options.method);
+      return {status:options.method==="DELETE"?204:status};
+    }),/absence not confirmed/);
+    assert.deepEqual(calls,["LIST","DELETE","GET"],String(status));
+  }
+});
+
+test("Given_a_concurrent_deletion_When_DELETE_and_exact_GET_return_404_Then_cleanup_is_idempotent",async()=>{
+  const original={id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}};
+  const calls=[];
+  const request=async(url,options={})=>{
+    if(url.includes("/actions/runs/")){
+      calls.push("LIST");
+      return {status:200,json:async()=>({artifacts:[original]})};
+    }
+    calls.push(options.method);
+    return {status:404};
+  };
+  assert.equal(await deletePublishedArtifacts(receipt(),expected(),"fixture",request),0);
+  assert.deepEqual(calls,["LIST","DELETE","GET","LIST"]);
+});
+
+test("Given_confirmed_deletion_When_final_listing_has_unconfirmed_or_mismatched_target_Then_cleanup_fails_closed",async()=>{
+  const original={id:101,name:"native-package",workflow_run:{id:51,head_sha:COMMIT}};
+  for(const [final,error] of [
+    [[{id:103,name:"native-release-manifest",workflow_run:{id:51,head_sha:COMMIT}}],/Unconfirmed/],
+    [[{...original,id:999}],/different build/],
+    [[{...original,name:"other-build"}],/different build/],
+    [[{...original,workflow_run:{id:52,head_sha:COMMIT}}],/different build/],
+    [[{...original,workflow_run:{id:51,head_sha:"f".repeat(40)}}],/different build/],
+    [[original,original],/Ambiguous/],
+  ]){
+    const calls=[];
+    let lists=0;
+    await assert.rejects(deletePublishedArtifacts(receipt(),expected(),"fixture",async(url,options={})=>{
+      if(url.includes("/actions/runs/")){
+        calls.push("LIST");
+        return {status:200,json:async()=>({artifacts:++lists===1?[original]:final})};
+      }
+      calls.push(options.method+":"+url.split("/").pop());
+      return {status:options.method==="DELETE"?204:404};
+    }),error);
+    assert.deepEqual(calls,["LIST","DELETE:101","GET:101","LIST"]);
+  }
 });

@@ -110,34 +110,43 @@ export async function deletePublishedArtifacts(receipt, expected, token, request
     throw Error("Missing exact cleanup authority");
   }
 
-  const artifacts = await listRunArtifacts(runId, token, request);
-  const approved = [];
-  for (const name of names) {
-    const id = expected.ids[name];
-    const matches = artifacts.filter(a => a.name === name || a.id === id);
-    if (matches.length > 1) throw Error("Ambiguous release artifact; refusing deletion");
-    if (!matches.length) continue;
-    const artifact = matches[0];
-    if (artifact.id !== id || artifact.name !== name ||
-        artifact.workflow_run?.id !== runId || artifact.workflow_run?.head_sha !== receipt.commit) {
-      throw Error("Artifact belongs to a different build; refusing deletion");
+  const selectApproved = artifacts => {
+    const approved = [];
+    for (const name of names) {
+      const id = expected.ids[name];
+      const matches = artifacts.filter(a => a.name === name || a.id === id);
+      if (matches.length > 1) throw Error("Ambiguous release artifact; refusing deletion");
+      if (!matches.length) continue;
+      const artifact = matches[0];
+      if (artifact.id !== id || artifact.name !== name ||
+          artifact.workflow_run?.id !== runId || artifact.workflow_run?.head_sha !== receipt.commit) {
+        throw Error("Artifact belongs to a different build; refusing deletion");
+      }
+      approved.push({name, id});
     }
-    approved.push({name, id});
-  }
+    return approved;
+  };
 
+  const approved = selectApproved(await listRunArtifacts(runId, token, request));
   let removed = 0;
-  for (const {name, id} of approved) {
-    const response = await request(
-      "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id,
-      {method:"DELETE",headers:{Authorization:"Bearer " + token,Accept:"application/vnd.github+json"}}
-    );
-    if (response.status !== 204) throw Error("GitHub Actions artifact cleanup failed");
-    removed++;
-    const remaining = await listRunArtifacts(runId, token, request);
-    if (remaining.some(a => a.id === id || a.name === name)) {
-      throw Error("Deleted artifact remains in GitHub Actions listing");
-    }
+  const confirmed = new Set();
+  for (const {id} of approved) {
+    const url = "https://api.github.com/repos/" + REPO + "/actions/artifacts/" + id;
+    const headers = {Authorization:"Bearer " + token,Accept:"application/vnd.github+json"};
+    const response = await request(url, {method:"DELETE", headers, redirect:"error"});
+    if (response.status !== 204 && response.status !== 404)
+      throw Error("GitHub Actions artifact cleanup failed");
+    // Run listings can lag a successful DELETE. Require authoritative
+    // absence of the exact admitted ID before accepting a stale row.
+    const readback = await request(url, {method:"GET", headers, redirect:"error"});
+    if (readback.status !== 404)
+      throw Error("Exact artifact absence not confirmed after deletion");
+    confirmed.add(id);
+    if (response.status === 204) removed++;
   }
+  const remaining = selectApproved(await listRunArtifacts(runId, token, request));
+  if (remaining.some(({id}) => !confirmed.has(id)))
+    throw Error("Unconfirmed release artifact remains in GitHub Actions listing");
   return removed;
 }
 
