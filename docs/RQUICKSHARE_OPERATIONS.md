@@ -80,8 +80,13 @@ checks precede KDE Wayland/Layer Shell, tray, D-Bus, Dolphin, Bubblewrap/Glycin 
 peer acceptance in an isolated Fedora desktop. For full-payload transactions,
 clear the minimal Fedora container's `nodocs` transaction flag so that `%doc`
 files are installed and verified alongside mandatory runtime and license files.
-Actual upgrade to a distinct
-future released RPM requires its own evidence. The first candidate workflow is
+In Fedora's real Plasma Wayland login, the D-Bus broker may omit the optional
+`SystemdActivation` feature label. Verify the exact activatable service names,
+`StartServiceByName` results and actual systemd-owned installed processes,
+not the label alone. Preserve the package-owned generic Fedora systemd service
+drop-in; verify its ownership and content, effective unit command, stop timeout,
+restart and signal policy, and reject unexpected user or product overrides.
+Actual upgrade to a distinct future released RPM requires its own evidence. The first candidate workflow is
 manual and nonpublishing, with no secrets or provider mutation. Add public Fedora
 support and COPR publication only after the required native and release gates.
 Rollback removes the independent candidate tooling without changing DEB assets or
