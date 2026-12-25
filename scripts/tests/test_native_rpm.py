@@ -26,6 +26,25 @@ class FedoraNativePayloadTests(unittest.TestCase):
         stage.mkdir()
         return stage, binaries
 
+    def test_given_frozen_source_command_when_enumerated_then_packaging_modules_and_notices_present(self):
+        import subprocess
+        workflow = (rpm.ROOT / '.github/workflows/native-package-smoke.yml').read_text()
+        lines = [line.strip() for line in workflow.splitlines()
+                 if line.strip().startswith('git archive --format=tar HEAD ')]
+        self.assertEqual(len(lines), 1)
+        arguments = shlex.split(lines[0])
+        self.assertEqual(arguments[:4], ['git', 'archive', '--format=tar', 'HEAD'])
+        self.assertEqual(arguments[-2:], ['>', '$work/source.tar'])
+        paths = arguments[4:-2]
+        tracked = set(subprocess.check_output(
+            ['git', 'ls-tree', '-r', '--name-only', 'HEAD', '--', *paths],
+            cwd=rpm.ROOT, text=True).splitlines())
+        required = {'scripts/native_deb.py', 'scripts/native_rpm.py',
+                    'scripts/native_rpm_licenses.py', 'scripts/fedora_rpm_candidate.sh',
+                    *[path.relative_to(rpm.ROOT).as_posix() for path in
+                      (rpm.licenses.POLICY, rpm.licenses.SUPPLEMENTS, rpm.licenses.BUNDLE)]}
+        self.assertFalse(required - tracked, sorted(required - tracked))
+
     def test_given_exact_workers_when_staged_then_payload_and_receipt_match(self):
         with tempfile.TemporaryDirectory() as temp:
             stage, workers = self.fixture(Path(temp))
