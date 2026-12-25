@@ -103,10 +103,17 @@ impl ReceiveDestinationContract for crate::receive::Root {
 pub(crate) trait SettingsStoreContract {
     type Snapshot;
     type Edit;
+    type Base;
     type Error;
 
     fn load_snapshot(&self) -> Result<Self::Snapshot, Self::Error>;
     fn save_edit(&self, edit: Self::Edit) -> Result<Self::Snapshot, Self::Error>;
+    fn save_visibility(
+        &self,
+        base: Self::Base,
+        request: String,
+        visibility: u8,
+    ) -> Result<(Self::Snapshot, bool), Self::Error>;
 }
 
 #[cfg(target_os = "linux")]
@@ -115,6 +122,7 @@ impl<I: crate::service::native_settings::PersistenceIo> SettingsStoreContract
 {
     type Snapshot = crate::service::native_settings::Snapshot;
     type Edit = crate::service::native_settings::Edit;
+    type Base = crate::service::native_settings::Base;
     type Error = crate::service::native_settings::StoreError;
 
     fn load_snapshot(&self) -> Result<Self::Snapshot, Self::Error> {
@@ -123,6 +131,15 @@ impl<I: crate::service::native_settings::PersistenceIo> SettingsStoreContract
 
     fn save_edit(&self, edit: Self::Edit) -> Result<Self::Snapshot, Self::Error> {
         self.save(edit)
+    }
+
+    fn save_visibility(
+        &self,
+        base: Self::Base,
+        request: String,
+        visibility: u8,
+    ) -> Result<(Self::Snapshot, bool), Self::Error> {
+        crate::service::native_settings::Store::save_visibility(self, base, request, visibility)
     }
 }
 

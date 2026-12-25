@@ -431,4 +431,66 @@ mod linux_parity {
         let final_snap = owner.authoritative_snapshot(client).unwrap();
         assert_eq!(final_snap.lifecycle, Lifecycle::Stopped);
     }
+
+    #[test]
+    fn given_linux_settings_store_when_saving_visibility_then_fresh_and_idempotent_replay_semantics_hold(
+    ) {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("native"), dir.path().join("legacy.json"));
+        let initial = store.load_snapshot().unwrap();
+        let request = "0123456789abcdef0123456789abcdef".to_owned();
+
+        // Act
+        let (saved, first_fresh) = store
+            .save_visibility(initial.base.clone(), request.clone(), 2)
+            .unwrap();
+        let (replayed, replay_fresh) = store
+            .save_visibility(initial.base.clone(), request, 2)
+            .unwrap();
+        let stale_conflict =
+            store.save_visibility(initial.base, "fedcba9876543210fedcba9876543210".into(), 0);
+
+        // Assert
+        assert!(first_fresh);
+        assert!(!replay_fresh);
+        assert_eq!(saved.base.revision, 1);
+        assert_eq!(replayed.base.revision, 1);
+        assert_eq!(saved.values.as_ref().unwrap().visibility, 2);
+        assert!(matches!(stale_conflict, Err(StoreError::Conflict)));
+    }
+
+    #[test]
+    fn given_linux_native_runtime_when_capabilities_are_queried_then_target_defaults_match_build_features(
+    ) {
+        // Arrange
+        let core = crate::RQS::new(crate::Visibility::Invisible, None, None);
+        let runtime =
+            crate::service::runtime::NativeRuntime::new(99, Limits::default(), core).unwrap();
+
+        // Act
+        let caps = runtime.capabilities();
+
+        // Assert
+        assert!(caps.lan_eligible());
+        assert!(caps.can_admit_file_receive());
+        assert!(caps.can_admit_file_send());
+        if cfg!(feature = "experimental") {
+            assert!(caps
+                .status(CapabilityKind::BluetoothDiscovery)
+                .is_available());
+            assert!(caps
+                .status(CapabilityKind::BluetoothTransport)
+                .is_available());
+        } else {
+            assert_eq!(
+                caps.status(CapabilityKind::BluetoothDiscovery),
+                CapabilityResolution::Unavailable(UnavailableReason::NotBuilt)
+            );
+            assert_eq!(
+                caps.status(CapabilityKind::BluetoothTransport),
+                CapabilityResolution::Unavailable(UnavailableReason::NotBuilt)
+            );
+        }
+    }
 }

@@ -383,7 +383,7 @@ impl<I: PersistenceIo> Store<I> {
     }
 
     /// A partial operation with its own replay fingerprint, using the same writer/schema.
-    pub(super) fn save_visibility(
+    pub(crate) fn save_visibility(
         &self,
         base: Base,
         request: String,
