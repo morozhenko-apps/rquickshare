@@ -23,7 +23,7 @@ check_cached_rpm() {
     refuse 'installed repository RPM differs from verified public bytes'
 }
 inside() {
-  [[ $# == 4 && -f /.dockerenv && $(id -u) == 0 && -f /input/source.tar ]] || refuse 'container only'
+  [[ $# == 4 && -f /.dockerenv && $(id -u) == 0 && -f /input/source.tar && -f /copr_repository_download.py ]] || refuse 'container only'
   local version=$1 revision=$2 sha=$3 fpr=$4
   valid_identity "$version" "$revision" "$sha" "$fpr" || refuse 'bad identity'
   source /etc/os-release
@@ -50,7 +50,7 @@ inside() {
   actual=$(GNUPGHOME="$work/gnupg" gpg --batch --show-keys --with-colons "$work/pubkey.gpg" | awk -F: '$1=="fpr"{print $10}')
   [[ "$actual" == "$fpr" ]] || refuse 'unexpected signing key fingerprint'
   rpmkeys --import "$work/pubkey.gpg"
-  fetch_exact "$url" "$work/package.rpm" 1073741824
+  python3 /copr_repository_download.py "$version" "$revision" "$sha" "$work/package.rpm" || refuse 'repository package download failed'
   printf '%s  %s\n' "$sha" "$work/package.rpm" | sha256sum --check --status || refuse 'published package digest mismatch'
   local expected="rquickshare-native|0|$version|$release|x86_64|$source_name"
   local fmt='%{NAME}|%{EPOCHNUM}|%{VERSION}|%{RELEASE}|%{ARCH}|%{SOURCERPM}'
@@ -123,11 +123,14 @@ valid_identity "$1" "$2" "$3" "$4" || refuse 'bad identity'
 [[ -f "$5" && ! -L "$5" ]] || refuse 'missing exact released source archive'
 owner="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"; name="copr-acceptance-$owner"
 script=$(realpath "$0")
+helper="$(dirname "$script")/copr_repository_download.py"
+[[ -f "$helper" && ! -L "$helper" ]] || refuse 'missing repository download verifier'
 archive=$(realpath "$5")
 [[ "$archive" == "$RUNNER_TEMP"/copr-released-source.*/source.tar ]] || refuse 'unexpected source archive'
 if ! timeout --signal=TERM --kill-after=30s 25m docker run --rm --platform linux/amd64 --name "$name" \
     --security-opt=no-new-privileges --label "org.copr-acceptance.owner=$owner" \
     --mount "type=bind,source=$script,target=/acceptance.sh,readonly" \
+    --mount "type=bind,source=$helper,target=/copr_repository_download.py,readonly" \
     --mount "type=bind,source=$archive,target=/input/source.tar,readonly" \
     --entrypoint /bin/bash "$FEDORA" /acceptance.sh --inside "$1" "$2" "$3" "$4"; then
   if docker container inspect "$name" >/dev/null 2>&1; then

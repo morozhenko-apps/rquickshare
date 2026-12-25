@@ -1,5 +1,6 @@
 """Offline contract coverage for the independent native COPR workflow."""
 import hashlib
+from email.message import Message
 import io
 import json
 from pathlib import Path
@@ -7,9 +8,11 @@ import sys
 import subprocess
 import tempfile
 import unittest
+import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import native_copr as copr
+import copr_repository_download as repository_download
 
 
 SHA = "a" * 40
@@ -168,11 +171,13 @@ class SourceTests(unittest.TestCase):
 def build(state="succeeded", version=f"{VERSION}-{REVISION}.fc45"):
     return {"id": 8, "ownername": copr.OWNER, "projectname": copr.PROJECT,
             "project_dirname": copr.PROJECT, "chroots": [copr.CHROOT], "state": state,
-            "source_package": {"name": copr.PACKAGE, "version": version}}
+            "source_package": {"name": copr.PACKAGE, "version": version,
+                               "url": copr.provider_source_url(MANIFEST, 8)}}
 
 
 class ProviderTests(unittest.TestCase):
-    def api(self, *, inventory=None, project_overrides=None, ambiguous=False, incompatible=False):
+    def api(self, *, inventory=None, project_overrides=None, ambiguous=False, incompatible=False,
+            normalized=False):
         posts = []
         calls = []
         def request(path, **kwargs):
@@ -190,7 +195,7 @@ class ProviderTests(unittest.TestCase):
                     raise OSError("timeout")
                 return build("importing")
             self.assertEqual(path, "/build/8")
-            return build("importing", "wrong" if incompatible else f"{VERSION}-{REVISION}.fc45")
+            return build("importing", "wrong" if incompatible else f"{VERSION}-{REVISION}" if normalized else f"{VERSION}-{REVISION}.fc45")
         return request, posts, calls
 
     def test_given_empty_approved_project_when_submit_then_exact_one_post(self):
@@ -200,6 +205,13 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertEqual(calls[-1], "/build/8")
         self.assertIn(SOURCE, posts[0]["data"])
+
+    def test_given_normalized_provider_metadata_when_submit_then_exact_one_post(self):
+        request, posts, _ = self.api(normalized=True)
+        result = copr.first_submit(MANIFEST, SOURCE_NAME, SOURCE, "login", "test-token", request=request)
+        self.assertEqual(result["state"], "submitted_not_verified")
+        self.assertEqual(result["build_id"], 8)
+        self.assertEqual(len(posts), 1)
 
     def test_given_wrong_project_or_nonempty_inventory_when_submit_then_no_post(self):
         for config in ({"inventory": [build()]}, {"project_overrides": {"enable_net": True}},
@@ -221,6 +233,12 @@ class ProviderTests(unittest.TestCase):
     def test_given_provider_inventory_when_status_then_never_infer_publication(self):
         for rows, state in (([], "missing"), ([build()], "built_unverified"),
                             ([build("running")], "pending"), ([build("failed")], "failed"),
+                            ([build(version=f"{VERSION}-{REVISION}")], "built_unverified"),
+                            ([build("running", version=f"{VERSION}-{REVISION}")], "pending"),
+                            ([build(version=f"{VERSION}-{REVISION}.fc44")], "unknown"),
+                            ([build(version=f"{VERSION}-{REVISION}.fc45.extra")], "unknown"),
+                            ([dict(build(), source_package={"name": copr.PACKAGE, "version": f"{VERSION}-{REVISION}"})], "unknown"),
+                            ([build(), build(version=f"{VERSION}-{REVISION}")], "unknown"),
                             ([build(version=f"{VERSION}-9.fc45")], "unknown"),
                             ([dict(build(), source_package={})], "unknown")):
             with self.subTest(state=state):
@@ -280,6 +298,26 @@ class ProviderSourceAcceptanceTests(unittest.TestCase):
         self.assertEqual(calls[-1], "/build/8")
         self.assertFalse(any(path.startswith("/build/create") for path in calls))
 
+    def test_given_normalized_succeeded_build_when_verified_then_binds_exact_source(self):
+        for inventory_version in (f"{VERSION}-{REVISION}", f"{VERSION}-{REVISION}.fc45"):
+            for detail_version in (f"{VERSION}-{REVISION}", f"{VERSION}-{REVISION}.fc45"):
+                with self.subTest(inventory=inventory_version, detail=detail_version):
+                    api, content, calls, _ = self.fixtures(rows=[build(version=inventory_version)],
+                                                          result=build(version=detail_version))
+                    self.assertEqual(self.verify(api, content)["srpm_sha256"], SSHA)
+                    self.assertFalse(any(path.startswith("/build/create") for path in calls))
+
+    def test_given_normalized_metadata_with_wrong_source_url_or_bytes_when_verified_then_refuse(self):
+        row = build(version=f"{VERSION}-{REVISION}")
+        row["source_package"]["url"] += "?download=1"
+        for rows, result, source in (([row], build(), SOURCE),
+                                     ([build()], row, SOURCE),
+                                     ([build()], build(version=f"{VERSION}-{REVISION}"), SOURCE+b"x")):
+            api, content, calls, _ = self.fixtures(rows=rows, result=result, source=source)
+            with self.assertRaises(ValueError):
+                self.verify(api, content)
+            self.assertFalse(any(path.startswith("/build/create") for path in calls))
+
     def test_given_wrong_or_unfinished_inventory_when_verified_then_refuse(self):
         for rows, build_id in (([], 8), ([build("running")], 8), ([build("failed")], 8),
                                ([build()], 9), ([dict(build(), source_package={})], 8),
@@ -338,6 +376,168 @@ class ProviderSourceAcceptanceTests(unittest.TestCase):
             copr.verify_source_upload(RUN, 8, admit_release=admitted, request=api, opener=opener)
 
 
+class RepositoryDownloadTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        self.version = VERSION
+        self.revision = str(REVISION)
+        self.digest = hashlib.sha256(BINARY).hexdigest()
+        self.suffix = f"Packages/r/{BINARY_NAME}"
+        self.repository = repository_download.REPO_BASE + self.suffix
+        self.pulp = repository_download.PULP_BASE + self.suffix
+        self.object_path = (f"/artifact/01234567-89ab-cdef-0123-456789abcdef/"
+                            f"{self.digest[:2]}/{self.digest[2:]}")
+        self.query = urllib.parse.urlencode({
+            "AWSAccessKeyId": "synthetic-public-key", "Expires": "1234567890",
+            "Signature": "synthetic+/=", "response-cache-control": "max-age=60",
+            "response-content-disposition": f'attachment; filename="{BINARY_NAME}"',
+        })
+        self.storage = f"https://{repository_download.STORAGE_HOST}{self.object_path}?{self.query}"
+
+    def transfer(self, responses, output=None):
+        calls = []
+        class Response(io.BytesIO):
+            def __init__(self, url, status, headers, body):
+                super().__init__(body)
+                self.url = url
+                self.status = status
+                self.headers = Message()
+                for key, value in headers:
+                    self.headers.add_header(key, value)
+
+            def geturl(self):
+                return self.url
+
+        def requester(request):
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual({key.lower() for key in request.headers}, {"accept-encoding", "user-agent"})
+            self.assertEqual(request.get_header("Accept-encoding"), "identity")
+            url = request.full_url
+            calls.append(url)
+            self.assertIn(url, responses, "no unapproved request")
+            status, headers, body = responses[url]
+            return Response(url, status, headers, body)
+
+        target = self.directory/"rpm" if output is None else output
+        return lambda: repository_download.download_repository_rpm(
+            self.version, self.revision, self.digest, target, requester=requester), calls, target
+
+    def chain(self, *, first=None, second=None, final=None):
+        return {
+            self.repository: (301, [("Location", self.pulp if first is None else first)], b""),
+            self.pulp: (302, [("Location", self.storage if second is None else second)], b""),
+            self.storage: (200, [], BINARY) if final is None else final,
+        }
+
+    def test_given_exact_redirect_chain_when_downloaded_then_hash_and_no_other_request(self):
+        transfer, calls, target = self.transfer(self.chain())
+        self.assertEqual(transfer(), len(BINARY))
+        self.assertEqual(target.read_bytes(), BINARY)
+        self.assertEqual(calls, [self.repository, self.pulp, self.storage])
+
+    def test_given_direct_canonical_200_when_downloaded_then_hash_is_checked(self):
+        transfer, calls, target = self.transfer({self.repository: (200, [], BINARY)})
+        self.assertEqual(transfer(), len(BINARY))
+        self.assertEqual(target.read_bytes(), BINARY)
+        self.assertEqual(calls, [self.repository])
+
+    def test_given_first_location_not_exact_when_downloaded_then_no_second_request(self):
+        for first in (self.pulp+"?x=1", self.pulp+"#fragment", self.pulp.replace("https:", "http:"),
+                      self.pulp.replace("packages.redhat.com", "packages.redhat.com.evil.example"),
+                      self.pulp.replace("rquickshare/", "other/"),
+                      self.pulp.replace(BINARY_NAME, "wrong.rpm"), self.storage):
+            with self.subTest(first=first):
+                transfer, calls, target = self.transfer(self.chain(first=first))
+                with self.assertRaises(ValueError):
+                    transfer()
+                self.assertEqual(calls, [self.repository])
+                self.assertFalse(target.exists())
+
+    def test_given_wrong_storage_origin_path_digest_or_query_then_no_storage_request(self):
+        wrong_digest = "0"*64 if self.digest != "0"*64 else "1"*64
+        wrong_path = self.object_path.rsplit("/", 2)[0] + "/" + wrong_digest[:2] + "/" + wrong_digest[2:]
+        mutations = (
+            self.storage.replace("https:", "http:"),
+            self.storage.replace(repository_download.STORAGE_HOST, "evil.example"),
+            self.storage.replace(repository_download.STORAGE_HOST, repository_download.STORAGE_HOST+":443"),
+            self.storage.replace(repository_download.STORAGE_HOST, "user@"+repository_download.STORAGE_HOST),
+            self.storage.replace(repository_download.STORAGE_HOST, repository_download.STORAGE_HOST+".evil.example"),
+            self.storage.replace(self.object_path, wrong_path),
+            self.storage.replace("01234567-", "not-uuid-"),
+            self.storage.replace("/artifact/", "/other/"),
+            self.storage.replace("/artifact/", "/%61rtifact/"),
+            self.storage + "#fragment",
+            self.storage.split("?")[0],
+            self.storage + "&unexpected=1",
+            self.storage + "&Expires=1234567890",
+            self.storage.replace("Expires=1234567890", "Expires=NaN"),
+            self.storage.replace("Expires=1234567890", "Expires="),
+            self.storage.replace("AWSAccessKeyId=", "X-Amz-Credential="),
+            self.storage.replace("Signature=synthetic%2B%2F%3D", "Signature=%ZZ"),
+            self.storage.replace("Signature=synthetic%2B%2F%3D", "Signature=%00"),
+            self.storage.replace("Signature=synthetic%2B%2F%3D", "Signature"),
+            self.storage.replace("Signature=", "%53ignature="),
+        )
+        for index, second in enumerate(mutations):
+            with self.subTest(case=index):
+                transfer, calls, target = self.transfer(self.chain(second=second))
+                with self.assertRaises(ValueError):
+                    transfer()
+                self.assertEqual(calls, [self.repository, self.pulp])
+                self.assertFalse(target.exists())
+
+    def test_given_unexpected_status_or_duplicate_location_then_no_unapproved_fetch(self):
+        for url, status, locations in (
+            (self.repository, 302, [self.pulp]),
+            (self.repository, 301, []),
+            (self.repository, 301, [self.pulp, self.pulp]),
+            (self.repository, 404, []),
+            (self.pulp, 301, [self.storage]),
+            (self.pulp, 302, []),
+            (self.pulp, 302, [self.storage, self.storage]),
+            (self.storage, 302, ["https://evil.example/extra"]),
+            (self.storage, 403, []),
+        ):
+            with self.subTest(endpoint=url.split("?")[0], status=status):
+                responses = self.chain()
+                responses[url] = (status, [("Location", loc) for loc in locations], b"")
+                transfer, calls, target = self.transfer(responses)
+                with self.assertRaises(ValueError):
+                    transfer()
+                self.assertEqual(calls[-1], url)
+                self.assertFalse(target.exists())
+
+    def test_given_wrong_final_bytes_or_encoding_then_no_output(self):
+        for final in ((200, [], b""), (200, [], BINARY+b"x"),
+                      (200, [("Content-Encoding", "gzip")], BINARY)):
+            transfer, calls, target = self.transfer(self.chain(final=final))
+            with self.assertRaises(ValueError):
+                transfer()
+            self.assertEqual(calls, [self.repository, self.pulp, self.storage])
+            self.assertFalse(target.exists())
+
+    def test_given_wrong_version_revision_or_digest_then_no_network(self):
+        for version, revision, digest in (("01.2.3", self.revision, self.digest),
+                                          (self.version+"/", self.revision, self.digest),
+                                          (self.version, "0", self.digest),
+                                          (self.version, self.revision+".fc45", self.digest),
+                                          (self.version, self.revision, "f"*63)):
+            with self.subTest(version=version, revision=revision):
+                with self.assertRaises(ValueError):
+                    repository_download.open_repository_rpm(version, revision, digest,
+                        requester=lambda _: self.fail("no network for invalid identity"))
+
+    def test_given_existing_output_then_leave_existing_bytes_unmodified(self):
+        output = self.directory/"rpm"
+        output.write_bytes(b"existing")
+        transfer, _, _ = self.transfer(self.chain(), output)
+        with self.assertRaises(FileExistsError):
+            transfer()
+        self.assertEqual(output.read_bytes(), b"existing")
+
+
 class WorkflowContract(unittest.TestCase):
     def test_given_manual_workflow_when_reviewed_then_only_protected_first_write(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/copr-release.yml").read_text()
@@ -369,6 +569,8 @@ class WorkflowContract(unittest.TestCase):
         script = path.read_text()
         result = subprocess.run(["bash", "-n", str(path)], capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertIn('python3 /copr_repository_download.py "$version" "$revision" "$sha"', script)
+        self.assertIn('target=/copr_repository_download.py,readonly', script)
         self.assertIn("gpgcheck=1", script)
         self.assertNotIn("gpgcheck=0", script)
         self.assertNotIn("--nogpgcheck", script)

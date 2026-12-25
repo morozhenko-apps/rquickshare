@@ -293,13 +293,21 @@ def list_builds(request=request_json):
     raise ValueError("provider-inventory-limit")
 
 
-def provider_version(manifest):
-    return f"{manifest['version']}-{manifest['revision']}.fc45"
+def provider_versions(manifest):
+    # COPR can omit the distribution suffix in its source metadata. This
+    # does not change the exact RPM filename or the package header contract.
+    version = f"{manifest['version']}-{manifest['revision']}"
+    return (version, version + ".fc45")
+
+
+def provider_source_url(manifest, build_id):
+    return ("https://download.copr.fedorainfracloud.org/results/"
+            f"{OWNER}/{PROJECT}/srpm-builds/{build_id}/{names(manifest)[1]}")
 
 
 def release_status(manifest, rows):
     exact, unresolved = [], []
-    expected = provider_version(manifest)
+    expected = provider_versions(manifest)
     for row in rows:
         build_identity(row)
         source = row.get("source_package")
@@ -307,8 +315,11 @@ def release_status(manifest, rows):
             unresolved.append(row)
             continue
         require(source["name"] == PACKAGE and isinstance(source["version"], str), "provider-package")
-        if source["version"] == expected:
-            exact.append(row)
+        if source["version"] in expected:
+            if source.get("url") == provider_source_url(manifest, row["id"]):
+                exact.append(row)
+            else:
+                unresolved.append(row)
         elif source["version"].startswith(manifest["version"] + "-"):
             unresolved.append(row)
     result = {"version": manifest["version"], "revision": manifest["revision"]}
@@ -376,7 +387,9 @@ def first_submit(manifest, filename, data, login, token, *, request=request_json
         require(row["id"] == created["id"], "provider-build-readback")
         source = row.get("source_package") or {}
         require(isinstance(source, dict) and source.get("name") in (None, "", PACKAGE) and
-                source.get("version") in (None, "", provider_version(manifest)), "provider-source-readback")
+                source.get("version") in (None, "", *provider_versions(manifest)) and
+                source.get("url") in (None, "", provider_source_url(manifest, row["id"])),
+                "provider-source-readback")
     except (OSError, ValueError, TypeError, KeyError) as error:
         # Never retry a mutation after the request may have been accepted.
         try:
@@ -401,11 +414,10 @@ def verify_source_upload(run_id, build_id, *, admit_release=admit, request=reque
                        "build_id": build_id, "state": "built_unverified"}, "provider-build-not-succeeded")
     row = build_identity(request(f"/build/{build_id}"))
     source = row.get("source_package")
-    expected_url = ("https://download.copr.fedorainfracloud.org/results/"
-                    f"{OWNER}/{PROJECT}/srpm-builds/{build_id}/{names(manifest)[1]}")
+    expected_url = provider_source_url(manifest, build_id)
     require(row["id"] == build_id and row["state"] == "succeeded" and
             isinstance(source, dict) and source.get("name") == PACKAGE and
-            source.get("version") == provider_version(manifest) and source.get("url") == expected_url,
+            source.get("version") in provider_versions(manifest) and source.get("url") == expected_url,
             "provider-source-identity")
     digest = hashlib.sha256()
     size = 0
