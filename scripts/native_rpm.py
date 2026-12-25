@@ -10,6 +10,7 @@ import subprocess
 import tomllib
 
 import native_deb as deb
+import native_rpm_licenses as licenses
 
 ROOT = deb.ROOT
 PACKAGE = "rquickshare-native"
@@ -18,8 +19,10 @@ META = deb.META
 META_SOURCE = deb.META_SOURCE
 LICENSE_DOC = f"usr/share/doc/{PACKAGE}/LICENSE"
 LICENSE_RPM = f"usr/share/licenses/{PACKAGE}/LICENSE"
+LICENSE_DEPENDENCIES = f"usr/share/licenses/{PACKAGE}/THIRD_PARTY_LICENSES.txt"
 FILES = {name: data for name, data in deb.FILES.items() if name != LICENSE_DOC}
 FILES[LICENSE_RPM] = deb.FILES[LICENSE_DOC]
+FILES[LICENSE_DEPENDENCIES] = (licenses.BUNDLE, 0o644)
 FILES[deb.READY_MANIFEST] = (None, 0o644)
 WORKERS = {name for name, (source, mode) in FILES.items() if source is None and mode == 0o755}
 

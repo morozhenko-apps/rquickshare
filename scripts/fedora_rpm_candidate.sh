@@ -29,6 +29,7 @@ if [[ "$mode" == build ]]; then
   # build from the corresponding source RPM without network-dependent Cargo resolution.
   mkdir .cargo
   cargo vendor --locked --versioned-dirs --manifest-path native_desktop/Cargo.toml --sync core_lib/Cargo.toml vendor > .cargo/config.toml
+  python3 scripts/native_rpm_licenses.py verify
   mkdir -p "$work/rpm"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
   python3 scripts/native_rpm.py render-spec > "$work/rpm/SPECS/rquickshare-native.spec"
   cd "$work"
@@ -45,6 +46,8 @@ elif [[ "$mode" == verify ]]; then
   [[ $(id -u) == 0 ]]
   (cd "$output"; sha256sum -c "$package.sha256" "$srpm.sha256")
   [[ $(rpm -qp --qf '%{NAME}|%{VERSION}|%{RELEASE}|%{ARCH}' "$output/$package") == "rquickshare-native|$version|$revision.fc45|x86_64" ]]
+  expected_license=$(python3 -c 'import json; print(" AND ".join(json.load(open("native_desktop/packaging/licenses/fedora-policy.json"))["binary_licenses"]))')
+  [[ $(rpm -qp --qf '%{LICENSE}' "$output/$package") == "$expected_license" ]]
   [[ $(rpm -qp --qf '%{SOURCEPACKAGE}|%{NAME}|%{VERSION}|%{RELEASE}' "$output/$srpm") == "1|rquickshare-native|$version|$revision.fc45" ]]
   # This is an unsigned local candidate in an isolated disposable root only.
   # Normal distribution dependency and repository signature enforcement is retained.
