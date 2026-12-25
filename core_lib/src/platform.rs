@@ -1,13 +1,23 @@
-//! Positioned file IO shared by the library.
+//! Platform helpers and internal service/storage/capability contracts.
 //!
-//! Unix keeps `FileExt` reads and writes, which do not move the file cursor.
-//! Windows uses the standard positioned calls. Linux defaults stay on the Unix path.
+//! Positioned file IO is shared across Unix and Windows targets while keeping
+//! Linux defaults on `FileExt`. Stage 2 platform contracts define the internal
+//! boundaries for capabilities, storage, settings persistence, and single-owner
+//! service commands/events behind the existing Linux adapters.
 
 use std::fs::File;
 use std::io;
 
 #[cfg(windows)]
 use std::io::ErrorKind;
+
+#[allow(dead_code)]
+pub(crate) mod capabilities;
+#[allow(dead_code)]
+pub(crate) mod contracts;
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) fn read_at(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
     #[cfg(unix)]
