@@ -62,7 +62,9 @@ The Fedora qualification is a separate Linux package target, not a change to the
 currently published Ubuntu DEB or the stage-0 release gate. Build x86_64 on the
 verified Fedora 45 ABI from the locked core and native GTK source. Produce an
 RPM and a corresponding source RPM from a frozen source archive including the
-locked Cargo vendor tree; the RPM build itself is offline. Preserve Fedora hardening flags while excluding debug sections from candidate binaries before hashing the readiness payload. Retain the existing
+locked Cargo vendor tree; the RPM build itself is offline. The frozen Git source
+archive must contain the complete native RPM Python module set and the locked
+license inventory; reject incomplete archive inputs before the native build. Preserve Fedora hardening flags while excluding debug sections from candidate binaries before hashing the readiness payload. Retain the existing
 application, executable, D-Bus, systemd user-unit and Dolphin identities. Use
 Fedora package dependencies, automatic ELF dependency discovery, GPL attribution
 and one accurate AppStream component. No competing owner or new updater.

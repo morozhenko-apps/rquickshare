@@ -152,7 +152,7 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/rqs-fedora.XXXXXXXX")
           chmod 700 "$work"
           mkdir "$work/out"
-          git archive --format=tar HEAD LICENSE README.md core_lib native_desktop scripts/native_deb.py scripts/native_rpm.py scripts/fedora_rpm_candidate.sh docs/prototypes/preview-bus.conf > "$work/source.tar"
+          git archive --format=tar HEAD LICENSE README.md core_lib native_desktop scripts/native_deb.py scripts/native_rpm.py scripts/native_rpm_licenses.py scripts/fedora_rpm_candidate.sh docs/prototypes/preview-bus.conf > "$work/source.tar"
           printf 'FEDORA_WORK=%s\nSOURCE_DATE_EPOCH=%s\n' "$work" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
       - name: Build source RPM and native Fedora binary RPM
         shell: bash
