@@ -1,0 +1,155 @@
+name: COPR independent native release delivery
+on:
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: Completed verified native tag release workflow run ID
+        required: true
+        type: string
+      submit_first:
+        description: Submit the exact published source RPM once to the protected empty COPR project
+        required: false
+        type: boolean
+        default: false
+      status_only:
+        description: Read authoritative provider build status without preparing or submitting a package
+        required: false
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: copr-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: inputs.status_only == false
+    name: Prepare verified official SRPM (no provider submission)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.transfer.outputs.artifact-id }}
+      srpm_sha256: ${{ steps.admit.outputs.srpm_sha256 }}
+      source_name: ${{ steps.admit.outputs.source_name }}
+    steps:
+      - name: Require authorized source and explicit first submission switch
+        env:
+          SUBMIT_FIRST: ${{ inputs.submit_first }}
+          SUBMISSION_ENABLED: ${{ vars.COPR_SUBMISSION_ENABLED }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF" == refs/heads/master || "$GITHUB_REF" == refs/heads/dev ]]
+          if [[ "$SUBMIT_FIRST" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_RUN_ATTEMPT" == 1 && "$SUBMISSION_ENABLED" == true ]]
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install RPM query tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+      - name: Admit exact published package
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+        run: |
+          set -Eeuo pipefail
+          OUT="$RUNNER_TEMP/copr-prepared"
+          mkdir -m 700 "$OUT"
+          python3 scripts/native_copr.py prepare --run-id "$RELEASE_RUN_ID" --directory "$OUT"
+          SHA=$(jq -er '.source.sha256' "$OUT/copr-prepared.json")
+          NAME=$(jq -er '.source.url | split("/") | last' "$OUT/copr-prepared.json")
+          [[ "$SHA" =~ ^[a-f0-9]{64}$ && "$NAME" =~ ^rquickshare-native-(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[1-9][0-9]*\.fc45\.src\.rpm$ ]]
+          printf 'srpm_sha256=%s\nsource_name=%s\n' "$SHA" "$NAME" >> "$GITHUB_OUTPUT"
+      - name: Retain verified source package only
+        id: transfer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: copr-prepared-not-submitted
+          path: |
+            ${{ runner.temp }}/copr-prepared/${{ steps.admit.outputs.source_name }}
+            ${{ runner.temp }}/copr-prepared/${{ steps.admit.outputs.source_name }}.sha256
+            ${{ runner.temp }}/copr-prepared/copr-prepared.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Clean exact preparation workspace
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          OUT="$RUNNER_TEMP/copr-prepared"
+          if [[ -d "$OUT" && ! -L "$OUT" ]]; then
+            rm -f -- "$OUT"/rquickshare-native-*.fc45.src.rpm "$OUT"/rquickshare-native-*.fc45.src.rpm.sha256 "$OUT"/copr-prepared.json
+            rmdir "$OUT"
+          fi
+          test ! -e "$OUT" && test ! -L "$OUT"
+
+  submit-first:
+    name: Submit first verified SRPM (not publication)
+    needs: prepare
+    if: inputs.status_only == false && inputs.submit_first && github.ref == 'refs/heads/master' && github.run_attempt == 1 && vars.COPR_SUBMISSION_ENABLED == 'true'
+    environment: copr-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
+          path: ${{ runner.temp }}/copr-admitted
+          merge-multiple: true
+      - name: Install RPM query tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+      - name: Submit exact official source once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.srpm_sha256 }}
+          SUBMIT_FIRST: ${{ inputs.submit_first }}
+          SUBMISSION_ENABLED: ${{ vars.COPR_SUBMISSION_ENABLED }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/native_copr.py first-submit --run-id "$RELEASE_RUN_ID" \
+            --directory "$RUNNER_TEMP/copr-admitted" --expected-sha "$EXPECTED_SHA"
+      - name: Clean exact admitted artifact workspace
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          OUT="$RUNNER_TEMP/copr-admitted"
+          if [[ -d "$OUT" && ! -L "$OUT" ]]; then
+            rm -f -- "$OUT"/rquickshare-native-*.fc45.src.rpm "$OUT"/rquickshare-native-*.fc45.src.rpm.sha256 "$OUT"/copr-prepared.json
+            rmdir "$OUT"
+          fi
+          test ! -e "$OUT" && test ! -L "$OUT"
+
+  status:
+    name: Read authoritative COPR build state (not repository visibility)
+    if: inputs.status_only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require read-only source
+        env:
+          SUBMIT_FIRST: ${{ inputs.submit_first }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SUBMIT_FIRST" == false && ( "$GITHUB_REF" == refs/heads/master || "$GITHUB_REF" == refs/heads/dev ) ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check provider state for exact official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+        run: |
+          set -Eeuo pipefail
+          python3 scripts/native_copr.py status --run-id "$RELEASE_RUN_ID"
