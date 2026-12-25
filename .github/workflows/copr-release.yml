@@ -16,6 +16,21 @@ on:
         required: false
         type: boolean
         default: false
+      verify_build_id:
+        description: Existing succeeded COPR build ID to verify without provider writes
+        required: false
+        type: string
+        default: ''
+      verify_rpm_sha256:
+        description: Independently observed SHA-256 of the public COPR binary RPM
+        required: false
+        type: string
+        default: ''
+      verify_key_fingerprint:
+        description: Independently verified COPR public signing key fingerprint
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
   actions: read
@@ -25,7 +40,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: inputs.status_only == false
+    if: inputs.verify_build_id == '' && inputs.status_only == false
     name: Prepare verified official SRPM (no provider submission)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -90,7 +105,7 @@ jobs:
   submit-first:
     name: Submit first verified SRPM (not publication)
     needs: prepare
-    if: inputs.status_only == false && inputs.submit_first && github.ref == 'refs/heads/master' && github.run_attempt == 1 && vars.COPR_SUBMISSION_ENABLED == 'true'
+    if: inputs.verify_build_id == '' && inputs.status_only == false && inputs.submit_first && github.ref == 'refs/heads/master' && github.run_attempt == 1 && vars.COPR_SUBMISSION_ENABLED == 'true'
     environment: copr-release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -133,7 +148,7 @@ jobs:
 
   status:
     name: Read authoritative COPR build state (not repository visibility)
-    if: inputs.status_only
+    if: inputs.verify_build_id == '' && inputs.status_only
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -153,3 +168,56 @@ jobs:
         run: |
           set -Eeuo pipefail
           python3 scripts/native_copr.py status --run-id "$RELEASE_RUN_ID"
+
+  verify-published:
+    name: Verify published COPR source and signed native Fedora transaction
+    if: inputs.verify_build_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify existing provider build and source package
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+          BUILD_ID: ${{ inputs.verify_build_id }}
+          SUBMIT_FIRST: ${{ inputs.submit_first }}
+          STATUS_ONLY: ${{ inputs.status_only }}
+          RPM_SHA: ${{ inputs.verify_rpm_sha256 }}
+          KEY_FINGERPRINT: ${{ inputs.verify_key_fingerprint }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$SUBMIT_FIRST" == false && "$STATUS_ONLY" == false && ( "$GITHUB_REF" == refs/heads/master || "$GITHUB_REF" == refs/heads/dev ) ]]
+          [[ "$BUILD_ID" =~ ^[1-9][0-9]{0,15}$ && "$RPM_SHA" =~ ^[a-f0-9]{64}$ && "$KEY_FINGERPRINT" =~ ^[0-9A-F]{40}$ ]]
+          RESULT=$(python3 scripts/native_copr.py verify-source --run-id "$RELEASE_RUN_ID" --build-id "$BUILD_ID")
+          VERSION=$(jq -er '.version' <<< "$RESULT")
+          REVISION=$(jq -er '.revision' <<< "$RESULT")
+          TAG=$(jq -er '.tag' <<< "$RESULT")
+          COMMIT=$(jq -er '.commit' <<< "$RESULT")
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$REVISION" =~ ^[1-9][0-9]{0,9}$ ]]
+          [[ "$TAG" == "native/v$VERSION" && "$COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          printf 'version=%s\nrevision=%s\ntag=%s\ncommit=%s\n' "$VERSION" "$REVISION" "$TAG" "$COMMIT" >> "$GITHUB_OUTPUT"
+      - name: Verify native signed package against exact released source
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+          REVISION: ${{ steps.verify.outputs.revision }}
+          TAG: ${{ steps.verify.outputs.tag }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
+          RPM_SHA: ${{ inputs.verify_rpm_sha256 }}
+          KEY_FINGERPRINT: ${{ inputs.verify_key_fingerprint }}
+        run: |
+          set -Eeuo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/copr-released-source.XXXXXXXX")
+          chmod 700 "$work"
+          trap 'rm -rf -- "$work"' EXIT
+          git fetch --no-tags origin "refs/tags/$TAG:refs/acceptance/native-tag"
+          [[ "$(git cat-file -t refs/acceptance/native-tag)" == tag ]]
+          [[ "$(git rev-parse refs/acceptance/native-tag^{commit})" == "$COMMIT" ]]
+          git archive --format=tar "$COMMIT" LICENSE README.md core_lib native_desktop scripts/native_deb.py scripts/native_rpm.py scripts/native_rpm_licenses.py scripts/fedora_rpm_candidate.sh docs/prototypes/preview-bus.conf > "$work/source.tar"
+          bash scripts/copr_native_acceptance.sh "$VERSION" "$REVISION" "$RPM_SHA" "$KEY_FINGERPRINT" "$work/source.tar"
+          rm -rf -- "$work"
+          [[ ! -e "$work" && ! -L "$work" ]]
+          trap - EXIT
