@@ -26,6 +26,22 @@ still match the exact current asset. No existing artifact
 is rewritten or new platform support inferred. Installed verification remains
 a separate acceptance gate.
 
+## Fedora dependency notices
+
+The Fedora build vendors the exact locked core and desktop graphs. Its source
+archive preserves original crate notices and version-specific verified upstream
+supplements for crates that omit them from their published source. The binary
+RPM includes a reproducible dependency notice document for the x86_64 Linux
+non-build, non-dev, non-proc-macro dependency graph, with original notice bytes
+and distinct crate/version mappings. The locked graph, input sources and
+checked-in generated document are verified again inside the offline RPM build.
+The RPM License tag accounts for the compiled graph and additional compiled
+data and application content, rather than describing only the project's GPL
+license or incorrectly treating every source-only crate as linked. Record
+additional embedded material and sources explicitly when the dependency graph
+changes. No license grant or copyright ownership is invented for upstream code.
+The shared project license and AppStream declaration remain unchanged.
+
 ## Package and service contract
 
 The native package is `rquickshare-native` and owns `/usr/bin/rquickshare` and its daemon, helper and desktop integration. Its declared Conflicts/Replaces support a reviewed migration from overlapping `rquickshare` packages; never install competing owners. Upgrade GUI and daemon together. Preserve settings and validate migration, upgrade and removal.
