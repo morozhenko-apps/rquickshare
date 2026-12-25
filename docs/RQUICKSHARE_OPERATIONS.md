@@ -94,6 +94,30 @@ support and COPR publication only after the required native and release gates.
 Rollback removes the independent candidate tooling without changing DEB assets or
 the established release path. See [#103](https://github.com/morozhenko-apps/rquickshare/issues/103).
 
+## Independent COPR preparation and first submission
+
+The Fedora source RPM for COPR is the exact immutable official R2 release
+source RPM, with its adjacent checksum. Never reconstruct it from a binary or
+another archive, repackage it, or use an unreleased candidate. Admit only the
+successful official native tag workflow of the same repository and exact
+annotated tag commit currently advertised in the validated public pointer.
+Verify the published binary RPM descriptor, binary/source package identities
+and source checksum; reject a changed pointer or mismatched bytes. The source
+RPM is not a consumer download descriptor.
+
+The separate manual COPR workflow defaults to read-only preparation and status.
+Its protected first-submission job requires the master branch, explicit first
+submission input, enabled repository switch, protected environment approval and
+credentials scoped to that step. Submit only to the exact approved Fedora 45
+x86_64 project with network builds disabled and an empty authenticated inventory.
+Do not retry a possibly accepted POST: reconcile provider state before any
+further action. Reruns and prior started first-submission attempts must not
+submit again. Submission and successful build are not publication or native
+acceptance. Source preparation uses temporary run-owned artifacts with one-day
+retention. No destination provisioning, credentials or provider settings are
+changed by this workflow. Public RPM verification and repository acceptance
+remain separate read-only gates.
+
 ## Platform delivery after Linux stabilization
 
 Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release contract](RELEASE_CONTRACT.md). Keep new targets disabled for the current release. Introduce target checks only with the corresponding implementation and approved build capacity. Keep Linux defaults unchanged.
