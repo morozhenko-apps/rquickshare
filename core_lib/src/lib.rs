@@ -39,6 +39,7 @@ mod manager;
 #[cfg(target_os = "linux")]
 pub mod memory_source;
 mod peer_authentication;
+mod platform;
 #[cfg(target_os = "linux")]
 pub mod prepared_source;
 mod preview_payload;

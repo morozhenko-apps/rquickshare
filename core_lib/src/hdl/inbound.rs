@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
 use std::time::Duration;
 #[cfg(all(feature = "experimental", target_os = "linux"))]
@@ -1483,7 +1482,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                             anyhow!("File payload received before destination file was opened")
                         })?;
                         if !chunk.body().is_empty() {
-                            file.write_all_at(chunk.body(), current_offset as u64)?;
+                            crate::platform::write_all_at(
+                                file,
+                                chunk.body(),
+                                current_offset as u64,
+                            )?;
                             file_internal.bytes_transferred = new_offset;
 
                             self.update_state(

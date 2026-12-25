@@ -3,7 +3,7 @@ use std::{
     fmt,
     fs::File,
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
 
@@ -148,7 +148,7 @@ impl Root {
         #[cfg(not(target_os = "linux"))]
         {
             let destination =
-                crate::hdl::inbound::materialize_safe_destination_at(&self.display, destination)
+                crate::hdl::materialize_safe_destination_at(&self.display, destination)
                     .map_err(|_| io::ErrorKind::PermissionDenied)?;
             std::fs::OpenOptions::new()
                 .write(true)
@@ -164,7 +164,7 @@ impl Root {
         let components = relative
             .components()
             .map(|component| match component {
-                Component::Normal(name) => Ok(name),
+                std::path::Component::Normal(name) => Ok(name),
                 _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
             })
             .collect::<io::Result<Vec<_>>>()?;

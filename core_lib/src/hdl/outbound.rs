@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::File;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -519,7 +518,7 @@ fn prepare_open_file_metadata(
             }
         };
 
-        let file_size = i64::try_from(metadata.size())
+        let file_size = i64::try_from(metadata.len())
             .map_err(|_| anyhow!("File is too large to represent in the protocol: {file_path}"))?;
 
         let protocol_metadata = FileMetadata {
@@ -546,7 +545,7 @@ fn prepare_open_file_metadata(
         file_metadata.push(protocol_metadata);
 
         total_to_send = total_to_send
-            .checked_add(metadata.size())
+            .checked_add(metadata.len())
             .ok_or_else(|| anyhow!("Total outbound transfer size overflow"))?;
     }
 
