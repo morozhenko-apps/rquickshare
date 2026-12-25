@@ -130,9 +130,11 @@ public signing-key fingerprint, never the canonical R2 binary digest. Verify
 the signed Fedora 45 repository package, exact NEVRA and source package
 identity. Its canonical repository RPM URL may be served directly or follow
 only the exact COPR repository-to-public-Pulp path mapping, then its official
-HTTPS object storage redirect with a valid presigned query. Require the final
-HTTP 200 without further redirects, do not forward credentials or log the
-signed query, and preserve the package digest and signature gates. Install and
+HTTPS object storage redirect with a valid presigned query. The object path
+must bind the independently expected binary SHA-256, with the exact legacy
+presigned query field set and numeric expiration. Require the final HTTP 200
+without further redirects, do not forward credentials or log the signed query,
+and preserve the package digest and signature gates. Install and
 reinstall it through DNF in a disposable hosted
 container, verify the package-owned payload and readiness receipt against the
 exact released source snapshot, check offline loaders and removal, and retain
