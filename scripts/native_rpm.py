@@ -8,20 +8,18 @@ import shutil
 import stat
 import subprocess
 import tomllib
-from xml.etree import ElementTree as ET
 
 import native_deb as deb
 
 ROOT = deb.ROOT
 PACKAGE = "rquickshare-native"
-COMPONENT = "io.github.morozhenko_apps.RQuickShare"
-META = f"usr/share/metainfo/{COMPONENT}.metainfo.xml"
-META_SOURCE = deb.ASSETS / "metainfo" / Path(META).name
+COMPONENT = deb.COMPONENT
+META = deb.META
+META_SOURCE = deb.META_SOURCE
 LICENSE_DOC = f"usr/share/doc/{PACKAGE}/LICENSE"
 LICENSE_RPM = f"usr/share/licenses/{PACKAGE}/LICENSE"
 FILES = {name: data for name, data in deb.FILES.items() if name != LICENSE_DOC}
 FILES[LICENSE_RPM] = deb.FILES[LICENSE_DOC]
-FILES[META] = (META_SOURCE, 0o644)
 FILES[deb.READY_MANIFEST] = (None, 0o644)
 WORKERS = {name for name, (source, mode) in FILES.items() if source is None and mode == 0o755}
 
@@ -40,14 +38,7 @@ def generation():
 
 
 def metadata():
-    data = META_SOURCE.read_bytes()
-    root = ET.fromstring(data)
-    require(root.tag == "component" and root.attrib == {"type": "desktop-application"}, "Invalid AppStream component")
-    for tag, value in (("id", COMPONENT), ("project_license", "GPL-3.0-only"), ("provides/binary", "rquickshare")):
-        require([node.text for node in root.findall(tag)] == [value], "AppStream identity mismatch")
-    require([(node.attrib, node.text) for node in root.findall("launchable")] == [({"type": "desktop-id"}, COMPONENT+".desktop")], "AppStream launcher mismatch")
-    return data
-
+    return deb.validate_appstream(META_SOURCE)
 
 def digest(path):
     with path.open("rb") as stream:

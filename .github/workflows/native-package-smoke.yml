@@ -32,7 +32,7 @@ jobs:
             ca-certificates git curl build-essential pkg-config dpkg-dev python3 python3-venv \
             protobuf-compiler libdbus-1-dev libudev-dev libgtk-4-dev \
             libgtk4-layer-shell-dev libfontconfig-dev libseccomp-dev bubblewrap glycin-loaders \
-            dbus-daemon dbus-x11 xvfb xauth desktop-file-utils gnupg gpgv
+            dbus-daemon dbus-x11 xvfb xauth desktop-file-utils appstream gnupg gpgv
 
       - name: Require real unprivileged Bubblewrap sandbox on native Ubuntu 26.04
         shell: bash
@@ -87,6 +87,7 @@ jobs:
           # Freedesktop validates the launcher. Dolphin Type=Service uses KDE's
           # distinct MimeType/Actions contract, checked strictly by native_deb.
           desktop-file-validate native_desktop/packaging/share/applications/io.github.morozhenko_apps.RQuickShare.desktop
+          appstreamcli validate --no-net --strict --pedantic native_desktop/packaging/metainfo/io.github.morozhenko_apps.RQuickShare.metainfo.xml
           python3 -c 'import sys; sys.path.insert(0, "scripts"); import native_deb; native_deb.validate_assets()'
 
       - name: Isolated GTK and native lint gate
