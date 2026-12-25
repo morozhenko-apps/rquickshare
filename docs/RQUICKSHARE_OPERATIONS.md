@@ -118,6 +118,21 @@ retention. No destination provisioning, credentials or provider settings are
 changed by this workflow. Public RPM verification and repository acceptance
 remain separate read-only gates.
 
+The separate read-only publication gate admits the exact successful official
+release and one succeeded COPR build ID. Compare the provider's source RPM
+bytes with the official immutable R2 source checksum and recheck the release
+pointer before accepting the source. The rebuilt binary is a distinct COPR
+artifact: use its independently observed repository RPM SHA-256 and exact
+public signing-key fingerprint, never the canonical R2 binary digest. Verify
+the signed Fedora 45 repository package, exact NEVRA and source package
+identity, install and reinstall it through DNF in a disposable hosted
+container, verify the package-owned payload and readiness receipt against the
+exact released source snapshot, check offline loaders and removal, and retain
+synthetic user data. The gate uses no provider write credentials. It does not
+establish graphical desktop or peer-transfer acceptance. Refuse an unexpected
+provider inventory, source URL, package location, key, digest or transaction;
+never weaken verification or repeat a submission to resolve a readback failure.
+
 ## Platform delivery after Linux stabilization
 
 Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release contract](RELEASE_CONTRACT.md). Keep new targets disabled for the current release. Introduce target checks only with the corresponding implementation and approved build capacity. Keep Linux defaults unchanged.

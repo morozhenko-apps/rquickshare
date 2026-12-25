@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 
@@ -243,6 +244,100 @@ class ProviderTests(unittest.TestCase):
         copr.no_prior_writer("20", api=api)
 
 
+class ProviderSourceAcceptanceTests(unittest.TestCase):
+    def fixtures(self, *, rows=None, result=None, source=SOURCE):
+        expected_url = ("https://download.copr.fedorainfracloud.org/results/"
+                        f"{copr.OWNER}/{copr.PROJECT}/srpm-builds/8/{SOURCE_NAME}")
+        detail = build() if result is None else result
+        if result is None:
+            detail["source_package"]["url"] = expected_url
+        calls = []
+        def api(path, **kwargs):
+            self.assertEqual(kwargs, {}, "provider verification must never write")
+            calls.append(path)
+            if path.startswith("/project?"):
+                return {"ownername": copr.OWNER, "name": copr.PROJECT, "full_name": copr.OWNER+"/"+copr.PROJECT,
+                        "follow_fedora_branching": False, "enable_net": False,
+                        "chroot_repos": {copr.CHROOT: {}}}
+            if path.startswith("/build/list?"):
+                return {"meta": {"limit": 100, "offset": 0, "order": "id", "order_type": "DESC"},
+                        "items": [build()] if rows is None else rows}
+            self.assertEqual(path, "/build/8")
+            return detail
+        content = {URL+SOURCE_NAME+".sha256": SIDECAR, expected_url: source,
+                   copr.BASE+copr.PRODUCT+"/latest.json": RAW}
+        return api, content, calls, expected_url
+
+    def verify(self, api, content, build_id=8):
+        return copr.verify_source_upload(RUN, build_id, admit_release=admitted, request=api,
+                                         opener=lambda url: io.BytesIO(content[url]))
+
+    def test_given_exact_succeeded_build_when_verified_then_binds_official_source_without_post(self):
+        api, content, calls, _ = self.fixtures()
+        self.assertEqual(self.verify(api, content), {"state": "source_verified", "build_id": 8,
+                         "version": VERSION, "revision": REVISION, "tag": TAG,
+                         "commit": SHA, "srpm_sha256": SSHA})
+        self.assertEqual(calls[-1], "/build/8")
+        self.assertFalse(any(path.startswith("/build/create") for path in calls))
+
+    def test_given_wrong_or_unfinished_inventory_when_verified_then_refuse(self):
+        for rows, build_id in (([], 8), ([build("running")], 8), ([build("failed")], 8),
+                               ([build()], 9), ([dict(build(), source_package={})], 8),
+                               ([build(version=f"{VERSION}-9.fc45")], 8)):
+            with self.subTest(rows=rows, build_id=build_id):
+                api, content, calls, _ = self.fixtures(rows=rows)
+                with self.assertRaises(ValueError):
+                    self.verify(api, content, build_id)
+                self.assertNotIn("/build/8", calls)
+
+    def test_given_wrong_provider_source_identity_when_verified_then_refuse(self):
+        _, _, _, url = self.fixtures()
+        for field, value in (("name", "wrong"), ("version", VERSION+"-1.copr"),
+                             ("version", VERSION+"-9.fc45"), ("url", url+"?download=1"),
+                             ("url", "https://example.invalid/package.src.rpm"), ("url", None)):
+            detail = build()
+            detail["source_package"]["url"] = url
+            detail["source_package"][field] = value
+            api, content, _, _ = self.fixtures(result=detail)
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                self.verify(api, content)
+        for field, value in (("id", 9), ("state", "running"), ("ownername", "wrong"),
+                             ("projectname", "wrong"), ("chroots", ["wrong"])):
+            detail = build()
+            detail["source_package"]["url"] = url
+            detail[field] = value
+            api, content, _, _ = self.fixtures(result=detail)
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                self.verify(api, content)
+
+    def test_given_wrong_provider_bytes_or_changed_authority_when_verified_then_refuse(self):
+        for source in (b"", SOURCE[:-1], SOURCE+b"x", BINARY):
+            api, content, _, _ = self.fixtures(source=source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                self.verify(api, content)
+        api, content, _, _ = self.fixtures()
+        content[copr.BASE+copr.PRODUCT+"/latest.json"] = RAW+b" "
+        with self.assertRaisesRegex(ValueError, "release-changed"):
+            self.verify(api, content)
+        api, content, _, _ = self.fixtures()
+        content[URL+SOURCE_NAME+".sha256"] = SIDECAR+b"x"
+        with self.assertRaises(ValueError):
+            self.verify(api, content)
+
+    def test_given_changed_sidecar_during_source_check_when_verified_then_refuse(self):
+        api, content, _, _ = self.fixtures()
+        reads = 0
+        def opener(url):
+            nonlocal reads
+            if url == URL+SOURCE_NAME+".sha256":
+                reads += 1
+                if reads == 2:
+                    return io.BytesIO(f"{'f'*64}  {SOURCE_NAME}\n".encode())
+            return io.BytesIO(content[url])
+        with self.assertRaisesRegex(ValueError, "release-changed"):
+            copr.verify_source_upload(RUN, 8, admit_release=admitted, request=api, opener=opener)
+
+
 class WorkflowContract(unittest.TestCase):
     def test_given_manual_workflow_when_reviewed_then_only_protected_first_write(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/copr-release.yml").read_text()
@@ -255,6 +350,39 @@ class WorkflowContract(unittest.TestCase):
         self.assertEqual(workflow.count("secrets.COPR_LOGIN"), 1)
         self.assertEqual(workflow.count("secrets.COPR_TOKEN"), 1)
         self.assertEqual(workflow.count("first-submit --run-id"), 1)
+
+
+    def test_given_native_acceptance_when_reviewed_then_read_only_signed_exact_package_gate(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/copr-release.yml").read_text()
+        acceptance = workflow.split("\n  verify-published:", 1)[1]
+        self.assertNotIn("secrets.", acceptance)
+        self.assertNotIn("first-submit", acceptance)
+        self.assertIn("verify-source --run-id", acceptance)
+        self.assertIn('"$SUBMIT_FIRST" == false', acceptance)
+        self.assertIn('"$STATUS_ONLY" == false', acceptance)
+        self.assertIn('git rev-parse refs/acceptance/native-tag^{commit}', acceptance)
+        self.assertIn('git archive --format=tar "$COMMIT"', acceptance)
+        self.assertIn("verify_rpm_sha256", acceptance)
+        self.assertNotIn("COPR_SUBMISSION_ENABLED", acceptance)
+        path = root / "scripts/copr_native_acceptance.sh"
+        script = path.read_text()
+        result = subprocess.run(["bash", "-n", str(path)], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertIn("gpgcheck=1", script)
+        self.assertNotIn("gpgcheck=0", script)
+        self.assertNotIn("--nogpgcheck", script)
+        self.assertIn("--checksig --verbose", script)
+        self.assertIn("--from-repo=", script)
+        self.assertIn('--setopt="system_cachedir=', script)
+        self.assertEqual(script.count('check_cached_rpm "$work/cache" "$name" "$sha"'), 2)
+        self.assertEqual(script.count("native_rpm.py verify-installed"), 2)
+        self.assertIn("rpm -qp --qf", script)
+        self.assertIn("ldd -r", script)
+        self.assertIn("ready-v1.sha256", script)
+        self.assertIn('dnf -y --setopt=clean_requirements_on_remove=False remove rquickshare-native', script)
+        self.assertIn("no GUI or peer acceptance", script)
+        self.assertNotIn("localpkg_gpgcheck", script)
 
 
 if __name__ == "__main__":
