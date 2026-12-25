@@ -74,8 +74,8 @@ REPO
   ! rpm -q rquickshare-native >/dev/null 2>&1 || refuse 'package preinstalled'
   # Repository installation must consume the very bytes whose independent
   # checksum and signature were established above. A missing cache is failure.
-  local -a flags=(--setopt=tsflags= --setopt=install_weak_deps=False --setopt=keepcache=True --setopt="cachedir=$work/cache")
-  dnf -y "${flags[@]}" install "$name"
+  local -a flags=(--setopt=tsflags= --setopt=install_weak_deps=False --setopt=keepcache=True --setopt="system_cachedir=$work/cache")
+  dnf -y "${flags[@]}" install --from-repo="$repo" "$name"
   check_cached_rpm "$work/cache" "$name" "$sha"
   [[ $(rpm -q --qf "$fmt" rquickshare-native) == "$expected" ]] || refuse 'unexpected installed RPM'
   python3 scripts/native_rpm.py verify-installed
@@ -93,7 +93,7 @@ REPO
   /usr/libexec/rquickshare-daemon --check | grep -F 'no service started'
   /usr/libexec/rquickshare-preview-helper --help | grep -F 'Requires Bubblewrap sandbox'
   test ! -e /etc/systemd/user/graphical-session.target.wants/rquickshare-desktop.service
-  dnf -y "${flags[@]}" reinstall "$name"
+  dnf -y "${flags[@]}" reinstall --from-repo="$repo" "$name"
   check_cached_rpm "$work/cache" "$name" "$sha"
   python3 scripts/native_rpm.py verify-installed
   dnf -y --setopt=clean_requirements_on_remove=False remove rquickshare-native
