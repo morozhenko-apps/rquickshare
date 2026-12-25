@@ -12,7 +12,7 @@ The latest verified native Linux tag is `native/v1.0.2`. The development candida
 
 ## Fedora qualification
 
-[#103](https://github.com/morozhenko-apps/rquickshare/issues/103) is a separately scoped Fedora 45 x86_64 KDE Wayland RPM candidate. It does not promote 1.0.3, invalidate the accepted DEB evidence or advance Windows/macOS portability. The published support matrix remains Ubuntu-only until the Fedora native desktop, package and release checks pass.
+[#103](https://github.com/morozhenko-apps/rquickshare/issues/103) is a separately scoped Fedora 45 x86_64 KDE Wayland RPM candidate. It does not promote 1.0.3, invalidate the accepted DEB evidence or advance Windows/macOS portability. The native Fedora package candidate passed the source RPM and binary RPM byte/identity checks, clean installation, reinstallation, removal and offline loader verification. The exact candidate also passed an isolated real Fedora 45 Plasma Wayland session: Layer Shell, KDE StatusNotifierWatcher, D-Bus activation of both installed systemd user services, registered tray item, cold activation, Dolphin service-menu metadata and the actual Bubblewrap/Glycin preview decoder (valid and rejected input). The VM was removed after verification. Physical peer transfer, actual Dolphin send interaction, upgrade to a distinct RPM release, bundled dependency licensing review and release/provider acceptance remain separate gates. The published support matrix remains Ubuntu-only until those required checks pass.
 
 ## Platform rollout
 
