@@ -12,10 +12,16 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "native_desktop/packaging"
+COMPONENT = "io.github.morozhenko_apps.RQuickShare"
+META = f"usr/share/metainfo/{COMPONENT}.metainfo.xml"
+META_SOURCE = ASSETS / "metainfo" / Path(META).name
+HISTORICAL_WITHOUT_META = {"1.0.0-1", "1.0.1-1", "1.0.2-1"}
 FILES = {
+    META: (META_SOURCE, 0o644),
     "usr/bin/rquickshare": (None, 0o755),
     "usr/libexec/rquickshare-daemon": (None, 0o755),
     "usr/libexec/rquickshare-preview-helper": (None, 0o755),
@@ -227,7 +233,26 @@ def validate_localized_desktop_entries(application, service):
         require("rQuickShare Native" in header and not header.endswith("…"), f"Incorrect Dolphin caption: {locale}")
         require(action == header + "…", f"Incorrect Dolphin actionable caption: {locale}")
 
+def validate_appstream(path):
+    require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 64 * 1024,
+            "Invalid AppStream asset")
+    data = path.read_bytes()
+    require(b"<!DOCTYPE" not in data.upper() and b"<!ENTITY" not in data.upper(), "Unsafe AppStream XML")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError("Invalid AppStream XML") from exc
+    require(root.tag == "component" and root.attrib == {"type": "desktop-application"}, "Invalid AppStream component")
+    for tag, value in (("id", COMPONENT), ("metadata_license", "CC0-1.0"),
+                       ("project_license", "GPL-3.0-only"), ("provides/binary", "rquickshare")):
+        require([node.text for node in root.findall(tag)] == [value], "AppStream identity mismatch")
+    require([(node.attrib, node.text) for node in root.findall("launchable")]
+            == [({"type": "desktop-id"}, COMPONENT + ".desktop")], "AppStream launcher mismatch")
+    return data
+
+
 def validate_assets():
+    validate_appstream(META_SOURCE)
     application = read_desktop_entry(ASSETS / "share/applications/io.github.morozhenko_apps.RQuickShare.desktop")
     service = read_desktop_entry(ASSETS / "share/kio/servicemenus/io.github.morozhenko_apps.RQuickShare.Send.desktop")
     validate_localized_desktop_entries(application, service)
@@ -281,6 +306,7 @@ def verify(package, smoke=True, *, historical=False):
     scripts = control_scripts(fields["Version"])
     readiness = publishes_readiness(fields["Version"])
     files = set(FILES) | ({READY_MANIFEST} if readiness else set())
+    legacy_meta_optional = historical and fields["Version"] in HISTORICAL_WITHOUT_META
     allowed_dirs = {"", "."} | {str(parent) for name in files for parent in Path(name).parents}
     worker_hashes = {}
     manifest_bytes = None
@@ -309,7 +335,7 @@ def verify(package, smoke=True, *, historical=False):
                             require(entry.mode == 0o644 and entry.size <= 256, "Invalid readiness manifest metadata")
                             manifest_bytes = archive.extractfile(entry).read()
                             continue
-                        require(name in FILES and entry.mode == FILES[name][1], f"Unexpected package file/mode: {name} ({entry.mode:o})")
+                        require(name in files and name in FILES and entry.mode == FILES[name][1], f"Unexpected package file/mode: {name} ({entry.mode:o})")
                         source = FILES[name][0]
                         if source is not None:
                             payload = archive.extractfile(entry).read()
@@ -326,7 +352,9 @@ def verify(package, smoke=True, *, historical=False):
                                 while chunk := payload.read(1024 * 1024):
                                     digest.update(chunk)
                                 worker_hashes[name] = digest.hexdigest()
-            require(seen == ({"control", *scripts} if control else files), "Incomplete package inventory")
+            expected = {"control", *scripts} if control else files
+            require(seen == expected or (not control and legacy_meta_optional and seen == files - {META}),
+                    "Incomplete package inventory")
         finally:
             process.stdout.close()
             process.wait()

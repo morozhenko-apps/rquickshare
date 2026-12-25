@@ -70,7 +70,7 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git curl build-essential pkg-config dpkg-dev python3 \
             protobuf-compiler libdbus-1-dev libudev-dev libgtk-4-dev libgtk4-layer-shell-dev \
-            libfontconfig-dev libseccomp-dev bubblewrap glycin-loaders desktop-file-utils
+            libfontconfig-dev libseccomp-dev bubblewrap glycin-loaders desktop-file-utils appstream
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -86,6 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           desktop-file-validate native_desktop/packaging/share/applications/io.github.morozhenko_apps.RQuickShare.desktop
+          appstreamcli validate --no-net --strict --pedantic native_desktop/packaging/metainfo/io.github.morozhenko_apps.RQuickShare.metainfo.xml
           # Build performs package manifest, dependency, ELF, checksum,
           # content/mode/owner, and isolated offline binary-smoke validation.
           python3 scripts/native_deb.py build --output "$RUNNER_TEMP/native-packages"

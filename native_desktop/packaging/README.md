@@ -15,6 +15,17 @@ Use the actual generated package path. `--output DIRECTORY` selects the output l
 
 Verification checks the neighboring SHA256 sidecar, exact package content, modes, dependencies and native identity, plus offline extracted help/settings checks. It does not prove installation or peer behavior.
 
+Both native package formats use the same validated AppStream component and
+launcher identity. New Debian candidates include the exact component under
+`/usr/share/metainfo/`. Offline source validation checks its identity and
+`appstreamcli` checks its schema; package verification admits only the exact
+source bytes and mode. Authenticated historical Debian releases 1.0.0-1,
+1.0.1-1 and 1.0.2-1 predate this component and may omit it only in
+explicit non-executing historical verification; any present component must
+still match the exact current asset. No existing artifact
+is rewritten or new platform support inferred. Installed verification remains
+a separate acceptance gate.
+
 ## Package and service contract
 
 The native package is `rquickshare-native` and owns `/usr/bin/rquickshare` and its daemon, helper and desktop integration. Its declared Conflicts/Replaces support a reviewed migration from overlapping `rquickshare` packages; never install competing owners. Upgrade GUI and daemon together. Preserve settings and validate migration, upgrade and removal.

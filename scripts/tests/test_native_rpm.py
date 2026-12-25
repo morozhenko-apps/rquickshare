@@ -37,7 +37,7 @@ class FedoraNativePayloadTests(unittest.TestCase):
             self.assertEqual((stage/rpm.META).read_bytes(), rpm.metadata())
             self.assertTrue((stage/rpm.LICENSE_RPM).is_file())
             self.assertFalse((stage/rpm.LICENSE_DOC).exists())
-            self.assertNotIn(rpm.META, rpm.deb.FILES)
+            self.assertEqual(rpm.FILES[rpm.META], rpm.deb.FILES[rpm.META])
 
     def test_given_wrong_worker_or_root_when_staged_then_refuse(self):
         for variant in ("missing", "foreign-elf", "symlink", "nonempty"):

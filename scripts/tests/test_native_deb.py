@@ -74,7 +74,10 @@ class NativeDebTests(unittest.TestCase):
     def test_given_selected_assets_when_validated_then_process_ownership_supports_only_opt_in_login_without_direct_fallback(self):
         # Arrange / Act / Assert: actual shipped service/activation assets.
         package.validate_assets()
-        self.assertEqual(len(package.FILES), 14)
+        self.assertEqual(len(package.FILES), 15)
+        component = "usr/share/metainfo/io.github.morozhenko_apps.RQuickShare.metainfo.xml"
+        self.assertEqual({name for name in package.FILES if name.startswith("usr/share/metainfo/")}, {component})
+        self.assertEqual(package.FILES[component], (package.META_SOURCE, 0o644))
         icons = {name for name in package.FILES if name.startswith("usr/share/icons/")}
         self.assertEqual(icons, {
             f"usr/share/icons/hicolor/{size}x{size}/apps/rquickshare.png"
@@ -352,6 +355,54 @@ class NativeDebTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.verify(artifact, smoke=False)
 
+    def test_given_exact_historical_deb_when_metainfo_is_absent_then_only_historical_verification_accepts(self):
+        def remove_metadata(root):
+            (root / package.META).unlink()
+            (root / package.META).parent.rmdir()
+
+        for version in ('1.0.0-1', '1.0.1-1', '1.0.2-1', '1.0.3-1', '1.0.4-1', '1.0.2-2', '1.0.2-1.debug'):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                artifact = self.create(Path(temporary), remove_metadata, version)
+                with self.assertRaises(ValueError):
+                    package.verify(artifact, smoke=False)
+                if version in {'1.0.0-1', '1.0.1-1', '1.0.2-1'}:
+                    self.assertEqual(package.verify(artifact, smoke=False, historical=True)['Version'], version)
+                else:
+                    with self.assertRaises(ValueError):
+                        package.verify(artifact, smoke=False, historical=True)
+
+    def test_given_current_deb_when_metainfo_is_modified_or_missing_then_exact_verifier_rejects(self):
+        for variant in ('wrong-bytes', 'wrong-mode', 'missing', 'extra-file'):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as temporary:
+                def mutate(root):
+                    p = root / package.META
+                    if variant == 'wrong-bytes': p.write_bytes(p.read_bytes() + b'\n')
+                    elif variant == 'wrong-mode': p.chmod(0o600)
+                    elif variant == 'missing': p.unlink()
+                    else: (p.parent / 'unapproved.metainfo.xml').write_bytes(p.read_bytes())
+                artifact = self.create(Path(temporary), mutate, '1.0.3-1')
+                for historical in (False, True):
+                    with self.assertRaises(ValueError):
+                        package.verify(artifact, smoke=False, historical=historical)
+
+    def test_given_appstream_asset_when_identity_or_xml_is_invalid_then_reject(self):
+        data = package.META_SOURCE.read_bytes()
+        self.assertEqual(package.validate_appstream(package.META_SOURCE), data)
+        variants = [
+            data.replace(b'<metadata_license>CC0-1.0', b'<metadata_license>MIT'),
+            data.replace(b'<project_license>GPL-3.0-only', b'<project_license>MIT'),
+            data.replace(b'<binary>rquickshare', b'<binary>unexpected'),
+            data.replace(b'RQuickShare.desktop', b'Unexpected.desktop'),
+            data.replace(b'<id>', b'<id>unexpected</id><id>'),
+            b'<broken>', b'<!DOCTYPE component><component/>', b'', b'x' * (65536 + 1),
+        ]
+        for variant in variants:
+            with tempfile.TemporaryDirectory() as temporary:
+                p = Path(temporary) / 'fixture.xml'
+                p.write_bytes(variant)
+                with self.assertRaises(ValueError):
+                    package.validate_appstream(p)
+
     def test_given_pre_rename_assets_when_verifying_archive_then_only_historical_mode_accepts(self):
         historical_versions = ("1.0.0-1", "1.0.1-1")
         required_historical_assets = {
@@ -377,6 +428,8 @@ class NativeDebTests(unittest.TestCase):
                     )
 
                 def restore_published_labels(root):
+                    (root / package.META).unlink()
+                    (root / package.META).parent.rmdir()
                     for name in package.FILES:
                         if name.startswith(("usr/lib/systemd/user/", "usr/share/kio/servicemenus/")):
                             asset = root / name
