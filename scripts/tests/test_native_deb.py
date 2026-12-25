@@ -74,7 +74,10 @@ class NativeDebTests(unittest.TestCase):
     def test_given_selected_assets_when_validated_then_process_ownership_supports_only_opt_in_login_without_direct_fallback(self):
         # Arrange / Act / Assert: actual shipped service/activation assets.
         package.validate_assets()
-        self.assertEqual(len(package.FILES), 14)
+        self.assertEqual(len(package.FILES), 15)
+        component = "usr/share/metainfo/io.github.morozhenko_apps.RQuickShare.metainfo.xml"
+        self.assertEqual({name for name in package.FILES if name.startswith("usr/share/metainfo/")}, {component})
+        self.assertEqual(package.FILES[component], (package.META_SOURCE, 0o644))
         icons = {name for name in package.FILES if name.startswith("usr/share/icons/")}
         self.assertEqual(icons, {
             f"usr/share/icons/hicolor/{size}x{size}/apps/rquickshare.png"
