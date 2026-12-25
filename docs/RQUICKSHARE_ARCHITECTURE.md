@@ -42,6 +42,8 @@ Keep one repository and one Rust application service. Introduce internal boundar
 | Storage | Hold outgoing read authority and the admitted destination. Stage incoming content, validate, publish without replacement and return receipts for completed members. |
 | Platform | Adapt storage primitives, settings persistence, IPC, notifications, clipboard, file reveal, permissions and lifecycle. UI renders state and submits user intent. |
 
+Positioned file reads and writes go through shared helpers. Unix, including the Linux default, uses `FileExt` and does not move the file cursor. Windows uses the standard positioned calls. Linux-only services, safe directory authority and the D-Bus daemon stay behind `target_os = "linux"`.
+
 A discovery observation identifies a route, not a trusted device. Bind each session to its selected peer evidence, route, payload and recipient outcome. Verify equivalence before grouping routes or changing transport. Reject stale commands after cancellation, owner replacement or session expiry. Preserve the existing identity and consent rules above.
 
 Resolve each capability from build support, OS support, hardware, permission and current availability. Report unavailable reasons separately. Losing Bluetooth must leave eligible LAN operations usable. Losing safe storage must prevent admission of affected files. A canonical path alone cannot stand in for held source or destination authority.
