@@ -18,7 +18,28 @@ if [[ "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
   # Keep both sides of renames: moving an executable input into docs does not
   # make removal of the original native/package input a prose-only change.
   git diff --no-renames --name-only -z "${refs[1]}" "${refs[0]}" > "$changed"
-  [[ -s "$changed" ]] || { echo "PR merge has no changed files" >&2; exit 1; }
+  if ! [[ -s "$changed" ]]; then
+    # The only admissible empty tree diff is a reviewed history reconciliation:
+    # its head merges the exact target with an independent, content-neutral
+    # history. An ordinary empty commit, a stale base or ambiguous merge fails.
+    read -r -a head_refs <<< "$(git rev-list --parents -n 1 "${refs[2]}")"
+    [[ "${#head_refs[@]}" -eq 3 && "${head_refs[1]}" == "${refs[1]}" ]] || {
+      echo "PR merge has no changed files or verified history reconciliation" >&2; exit 1;
+    }
+    mapfile -t bases < <(git merge-base --all "${head_refs[1]}" "${head_refs[2]}")
+    [[ "${#bases[@]}" -eq 1 && "${bases[0]}" != "${head_refs[2]}" ]] || {
+      echo "Expected independent source history with one merge base" >&2; exit 1;
+    }
+    target_tree="$(git rev-parse "${refs[1]}^{tree}")"
+    [[ "$(git rev-parse "${refs[0]}^{tree}")" == "$target_tree" &&
+       "$(git rev-parse "${refs[2]}^{tree}")" == "$target_tree" &&
+       "$(git rev-parse "${head_refs[2]}^{tree}")" == "$(git rev-parse "${bases[0]}^{tree}")" ]] || {
+      echo "History reconciliation trees do not match" >&2; exit 1;
+    }
+    # Never skip the ordinary suites on the history-only exception.
+    printf 'preflight=true\ngtk=true\n' >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
 
   preflight=false
   gtk=false
