@@ -71,7 +71,7 @@ test("Given broken stdin and oversized decoder stdout Then output bounds win det
 
 test("Given successful source review When packaging Then no source suite is repeated before signing", () => {
   const workflow = read(".github/workflows/native-tag-publish.yml");
-  const packageStep = workflow.split("\n  package:\n")[1]?.split("\n  build-gate:\n")[0];
+  const packageStep = workflow.split("\n  package:\n")[1]?.split("\n  fedora-package:\n")[0];
   const signStep = workflow.split("\n  sign-apt:\n")[1]?.split("\n  publish:\n")[0];
   const publishStep = workflow.split("\n  publish:\n")[1]?.split("\n  github-release:\n")[0];
   assert.ok(packageStep && signStep && publishStep, "Package, sign and publish jobs must exist");

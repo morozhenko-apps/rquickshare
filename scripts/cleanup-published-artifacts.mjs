@@ -7,7 +7,7 @@ import path from "node:path";
 
 const REPO = "morozhenko-apps/rquickshare";
 const BASE = "https://download.morozhenko.com/dist/rQuickShare/";
-const NAMES = new Set(["native-package"]);
+const NAMES = new Set(["native-package", "native-fedora-package"]);
 const isSha = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 
 export function validateR2Receipt(receipt) {
@@ -16,8 +16,9 @@ export function validateR2Receipt(receipt) {
       !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(receipt.version ?? "") ||
       !/^[0-9a-f]{40}$/.test(receipt.commit ?? "") ||
       !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 || receipt.revision > 2147483647 ||
-      !Array.isArray(receipt.artifacts) || receipt.artifacts.length !== 1 ||
-      new Set(receipt.artifacts.map(item => item.name)).size !== 1 ||
+      !Array.isArray(receipt.artifacts) || ![1, 2].includes(receipt.artifacts.length) ||
+      new Set(receipt.artifacts.map(item => item.name)).size !== receipt.artifacts.length ||
+      !receipt.artifacts.some(item => item.name === "native-package") ||
       receipt.artifacts.some(item => !NAMES.has(item.name))) {
     throw Error("Invalid rQuickShare publication receipt or artifact scope");
   }
@@ -44,6 +45,12 @@ export function validateR2Receipt(receipt) {
     "native-package": [
       "linux/rquickshare-native_" + version + "-" + receipt.revision + "_amd64.deb",
       "linux/rquickshare-native_" + version + "-" + receipt.revision + "_amd64.deb.sha256"
+    ],
+    "native-fedora-package": [
+      "linux/rquickshare-native-" + version + "-" + receipt.revision + ".fc45.x86_64.rpm",
+      "linux/rquickshare-native-" + version + "-" + receipt.revision + ".fc45.x86_64.rpm.sha256",
+      "linux/rquickshare-native-" + version + "-" + receipt.revision + ".fc45.src.rpm",
+      "linux/rquickshare-native-" + version + "-" + receipt.revision + ".fc45.src.rpm.sha256"
     ]
   };
   for (const item of receipt.artifacts) {
@@ -93,7 +100,7 @@ export async function deletePublishedArtifacts(receipt, expected, token, request
   validateR2Receipt(receipt);
   if (!token) throw Error("Missing Actions-write cleanup token");
   const runId = receipt.artifacts[0].run_id;
-  const names = ["native-package", "native-release-manifest", "native-signed-apt"];
+  const names = [...receipt.artifacts.map(item => item.name), "native-release-manifest", "native-signed-apt"];
   if (!expected || expected.metadata !== "accepted" || expected.run !== runId ||
       expected.commit !== receipt.commit || expected.version !== receipt.version ||
       expected.revision !== receipt.revision ||
@@ -143,7 +150,8 @@ async function main() {
     run: Number(process.env.GITHUB_RUN_ID), commit: process.env.GITHUB_SHA,
     version: process.env.VERSION, revision: Number(process.env.REVISION),
     metadata: process.env.METADATA_ACCEPTANCE,
-    ids: {"native-package": Number(process.env.PACKAGE_ID), "native-release-manifest": Number(process.env.MANIFEST_ID), "native-signed-apt": Number(process.env.APT_ID)}
+    ids: {"native-package": Number(process.env.PACKAGE_ID), "native-fedora-package": Number(process.env.FEDORA_ID),
+      "native-release-manifest": Number(process.env.MANIFEST_ID), "native-signed-apt": Number(process.env.APT_ID)}
   };
   const removed = await deletePublishedArtifacts(receipt, expected, process.env.GH_TOKEN);
   console.log("rQuickShare: removed " + removed + " temporary GitHub archives after verified delivery and metadata");

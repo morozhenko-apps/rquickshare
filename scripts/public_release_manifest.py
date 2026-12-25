@@ -34,7 +34,8 @@ def registry(product, version, revision):
         require(type(revision) is int and 0 < revision <= 2147483647)
         name = f'linux/rquickshare-native_{version}-{revision}_'
         return ({(*linux, 'deb'): name + 'amd64.deb'},
-                {('linux', 'arm64', 'desktop', 'deb'): name + 'arm64.deb'}, 1024**3)
+                {('linux', 'arm64', 'desktop', 'deb'): name + 'arm64.deb',
+                 (*linux, 'rpm'): f'linux/rquickshare-native-{version}-{revision}.fc45.x86_64.rpm'}, 1024**3)
     require(revision is None)
     if product == 'Picturix':
         return ({(*linux, 'appimage'): f'linux/Picturix-{version}-linux-x64.AppImage',
