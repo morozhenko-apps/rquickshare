@@ -987,3 +987,43 @@ fn given_managed_outbound_session_when_authenticated_then_proof_is_private_order
         "shut down hub must reject proof subscriptions"
     );
 }
+
+#[cfg(any(windows, target_os = "linux"))]
+#[tokio::test]
+async fn displayed_consent_is_bound_to_description_at_application() {
+    for changed in [false, true] {
+        let hub = hub();
+        let mut session = lease(&hub);
+        let mut details = TransferDetails {
+            kind: details::PayloadKind::Text,
+            status: details::DetailsStatus::Ready,
+            sender: "Peer".into(),
+            pin: "1234".into(),
+            total_bytes: 4,
+            ..Default::default()
+        };
+        session.observe_details(&State::WaitingForUserConsent, details.clone());
+        let control = session.control();
+        let displayed = control.snapshot();
+        let receipt = control
+            .respond_to_displayed(displayed.consent.unwrap(), 1, displayed.details)
+            .unwrap();
+        if changed {
+            details.total_bytes = 5;
+            session.observe_details(&State::WaitingForUserConsent, details);
+        }
+        let queued = session.mailbox.try_recv().unwrap();
+        assert_eq!(
+            session.apply(queued, &State::WaitingForUserConsent),
+            if changed { None } else { Some(true) }
+        );
+        assert_eq!(
+            receipt.wait().await,
+            if changed {
+                Err(SessionError::Stale)
+            } else {
+                Ok(())
+            }
+        );
+    }
+}

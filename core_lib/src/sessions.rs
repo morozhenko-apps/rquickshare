@@ -150,6 +150,26 @@ impl SessionControl {
         command: u64,
         accept: bool,
     ) -> Result<CommandReceipt, SessionError> {
+        self.respond_impl(token, command, accept, None)
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn respond_to_displayed(
+        &self,
+        token: ConsentToken,
+        command: u64,
+        displayed: Arc<TransferDetails>,
+    ) -> Result<CommandReceipt, SessionError> {
+        self.respond_impl(token, command, true, Some(displayed))
+    }
+
+    fn respond_impl(
+        &self,
+        token: ConsentToken,
+        command: u64,
+        accept: bool,
+        expected_details: Option<Arc<TransferDetails>>,
+    ) -> Result<CommandReceipt, SessionError> {
         let decision = Decision {
             token,
             command,
@@ -162,6 +182,7 @@ impl SessionControl {
             let _ = sender.send(Ok(()));
             return Ok(CommandReceipt(receiver));
         }
+        validate_displayed(&status, expected_details.as_deref())?;
         if self.is_closed() {
             return Err(SessionError::Closed);
         }
@@ -170,13 +191,35 @@ impl SessionControl {
         }
         let (reply, receiver) = oneshot::channel();
         self.commands
-            .try_send(ConsentCommand { decision, reply })
+            .try_send(ConsentCommand {
+                decision,
+                expected_details,
+                reply,
+            })
             .map_err(|error| match error {
                 mpsc::error::TrySendError::Full(_) => SessionError::Full,
                 mpsc::error::TrySendError::Closed(_) => SessionError::Closed,
             })?;
         Ok(CommandReceipt(receiver))
     }
+}
+
+fn validate_displayed(
+    status: &Status,
+    expected: Option<&TransferDetails>,
+) -> Result<(), SessionError> {
+    if let Some(expected) = expected {
+        let current = &status.snapshot.details;
+        if expected.status != details::DetailsStatus::Ready
+            || !expected.valid(true)
+            || current.status != details::DetailsStatus::Ready
+            || !current.valid(true)
+            || !current.same_description(expected)
+        {
+            return Err(SessionError::Stale);
+        }
+    }
+    Ok(())
 }
 
 fn validate(status: &Status, decision: Decision) -> Result<bool, SessionError> {
@@ -393,6 +436,7 @@ impl SessionHub {
 
 pub(crate) struct ConsentCommand {
     decision: Decision,
+    expected_details: Option<Arc<TransferDetails>>,
     reply: oneshot::Sender<Result<(), SessionError>>,
 }
 
@@ -637,6 +681,7 @@ impl SessionLease {
             if replay {
                 return Ok(true);
             }
+            validate_displayed(&status, command.expected_details.as_deref())?;
             if self.control.cancellation.is_cancelled() {
                 return Err(SessionError::Cancelled);
             }

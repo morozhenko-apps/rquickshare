@@ -7,7 +7,7 @@ use tokio::sync::{broadcast, oneshot};
 
 use crate::{
     channel::TransferType,
-    sessions::{SessionControl, SessionEvent},
+    sessions::{details::DetailsStatus, SessionControl, SessionEvent, SessionSnapshot},
     OutboundPayload, SendInfo, State, Visibility, RQS,
 };
 
@@ -91,6 +91,39 @@ async fn consent() -> bool {
     )
 }
 
+fn ready_consent(snapshot: &SessionSnapshot) -> bool {
+    snapshot.state == State::WaitingForUserConsent
+        && snapshot.consent.is_some()
+        && snapshot.details.status == DetailsStatus::Ready
+        && snapshot.details.valid(true)
+}
+
+async fn wait_for_consent(
+    control: &mut SessionControl,
+    shown: &SessionSnapshot,
+    answer: impl std::future::Future<Output = bool>,
+) -> Result<Option<bool>> {
+    tokio::pin!(answer);
+    loop {
+        let current = control.snapshot();
+        if crate::sessions::terminal(&current.state) {
+            return Ok(None);
+        }
+        if current.consent != shown.consent {
+            control.cancel();
+            bail!("Consent is no longer current");
+        }
+        if !ready_consent(&current) || !current.details.same_description(&shown.details) {
+            return Ok(Some(false));
+        }
+        tokio::select! {
+            biased;
+            changed = control.changed() => { changed?; }
+            accept = &mut answer => return Ok(Some(accept)),
+        }
+    }
+}
+
 async fn wait_transfer(mut control: SessionControl) -> Result<()> {
     let mut responded = false;
     let mut shown_pin = false;
@@ -105,14 +138,38 @@ async fn wait_transfer(mut control: SessionControl) -> Result<()> {
         }
         if snapshot.direction == TransferType::Inbound && !responded {
             if let Some(token) = snapshot.consent {
-                println!(
-                    "Incoming {:?}, {} bytes, {} files, verification code {:?}. Type accept to receive.",
-                    snapshot.details.sender, snapshot.details.total_bytes,
-                    snapshot.details.files.len(), snapshot.details.pin
-                );
-                let accept = consent().await;
-                control.respond(token, 1, accept)?.wait().await?;
+                let decision = if ready_consent(&snapshot) {
+                    println!(
+                        "Incoming {:?} from {:?}, {} bytes, {} files, verification code {:?}. Type accept to receive.",
+                        snapshot.details.kind, snapshot.details.sender, snapshot.details.total_bytes,
+                        snapshot.details.files.len(), snapshot.details.pin
+                    );
+                    for file in snapshot.details.files.iter() {
+                        println!("  {:?}: {} bytes", file.name, file.size);
+                    }
+                    wait_for_consent(&mut control, &snapshot, consent()).await?
+                } else {
+                    Some(false)
+                };
+                if let Some(accept) = decision {
+                    let receipt = if accept {
+                        control.respond_to_displayed(token, 1, snapshot.details.clone())
+                    } else {
+                        control.respond(token, 1, false)
+                    };
+                    let result = match receipt {
+                        Ok(receipt) => receipt.wait().await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = result {
+                        if !crate::sessions::terminal(&control.snapshot().state) {
+                            control.cancel();
+                            return Err(error.into());
+                        }
+                    }
+                }
                 responded = true;
+                continue;
             }
         }
         if crate::sessions::terminal(&snapshot.state) {
@@ -199,6 +256,91 @@ pub async fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pending_consent_stops_at_remote_terminal_state() {
+        use crate::sessions::{
+            details::{PayloadKind, TransferDetails},
+            SessionHub,
+        };
+        let hub = SessionHub::new(1).unwrap();
+        let mut lease = hub
+            .open(
+                TransferType::Inbound,
+                None,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .unwrap();
+        lease.observe_details(
+            &State::WaitingForUserConsent,
+            TransferDetails {
+                kind: PayloadKind::Text,
+                status: DetailsStatus::Ready,
+                sender: "Peer".into(),
+                pin: "1234".into(),
+                total_bytes: 4,
+                ..Default::default()
+            },
+        );
+        let mut control = lease.control();
+        let shown = control.snapshot();
+        let (entered_tx, entered_rx) = oneshot::channel::<()>();
+        let response = async move {
+            entered_tx.send(()).unwrap();
+            std::future::pending::<bool>().await
+        };
+        let (decision, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(wait_for_consent(&mut control, &shown, response), async {
+                entered_rx.await.unwrap();
+                lease.observe_details(&State::Cancelled, TransferDetails::default());
+            })
+        })
+        .await
+        .expect("Terminal state must interrupt prompt");
+        assert_eq!(decision.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn changed_description_declines_without_waiting_for_input() {
+        use crate::sessions::{
+            details::{PayloadKind, TransferDetails},
+            SessionHub,
+        };
+        let hub = SessionHub::new(1).unwrap();
+        let mut lease = hub
+            .open(
+                TransferType::Inbound,
+                None,
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .unwrap();
+        let mut details = TransferDetails {
+            kind: PayloadKind::Text,
+            status: DetailsStatus::Ready,
+            sender: "Peer".into(),
+            pin: "1234".into(),
+            total_bytes: 4,
+            ..Default::default()
+        };
+        lease.observe_details(&State::WaitingForUserConsent, details.clone());
+        let mut control = lease.control();
+        let shown = control.snapshot();
+        details.total_bytes = 5;
+        lease.observe_details(&State::WaitingForUserConsent, details);
+        assert_eq!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                wait_for_consent(&mut control, &shown, std::future::pending())
+            )
+            .await
+            .unwrap()
+            .unwrap(),
+            Some(false)
+        );
+        assert!(control
+            .respond_to_displayed(shown.consent.unwrap(), 1, shown.details)
+            .is_err());
+    }
 
     #[test]
     fn rejects_missing_or_invalid_peer_commands() {
