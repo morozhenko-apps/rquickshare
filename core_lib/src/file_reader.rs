@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::FileExt;
+
+use crate::platform;
 
 trait ChunkSource {
     fn size(&self) -> io::Result<u64>;
@@ -12,7 +13,7 @@ impl ChunkSource for File {
         Ok(self.metadata()?.len())
     }
     fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-        FileExt::read_at(self, buffer, offset)
+        platform::read_at(self, buffer, offset)
     }
 }
 

@@ -10,6 +10,7 @@ use std::{
     },
 };
 
+use crate::platform::contracts::ReceiveDestinationContract;
 use crate::{
     receive::Root,
     sessions::details::{TransferDetails, FILE_LIMIT, MANIFEST_BYTES},
@@ -234,7 +235,7 @@ impl ReceivedFiles {
             .records
             .get(index as usize)
             .ok_or(io::ErrorKind::InvalidInput)?;
-        let file = self.root.open_received(&record.relative)?;
+        let file = self.root.open_received_member(&record.relative)?;
         if Fingerprint::new(file.metadata()?)? != record.identity {
             return Err(io::ErrorKind::NotFound.into());
         }
@@ -258,7 +259,7 @@ impl ReceivedFiles {
                         .is_some_and(|rest| rest.starts_with('/'))
                 })
             });
-        let directory = self.root.open_received(common.unwrap_or("."))?;
+        let directory = self.root.open_received_member(common.unwrap_or("."))?;
         if !directory.metadata()?.is_dir() {
             return Err(io::ErrorKind::NotADirectory.into());
         }

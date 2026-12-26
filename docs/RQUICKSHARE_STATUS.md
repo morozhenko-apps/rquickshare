@@ -2,7 +2,7 @@
 
 ## Published and candidate versions
 
-The latest verified native Linux tag is `native/v1.0.2`. The development candidate is 1.0.3-1; it is not a published release. The current priority is the Linux upgrade and release, subject to installed acceptance and separate publication approval. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
+The native Linux release baseline is `native/v1.0.3`. Platform rollout proceeds in development with Linux regression gates. Additional distribution and future releases require their own acceptance and publication approval. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
 
 ## Known limitations
 
@@ -16,7 +16,7 @@ The latest verified native Linux tag is `native/v1.0.2`. The development candida
 
 ## Platform rollout
 
-Only stage 0 is active. Complete the Linux release before starting portability work. Advance one stage at a time with a scoped change, the [architecture boundaries](RQUICKSHARE_ARCHITECTURE.md#portable-service-design), [acceptance matrix](RQUICKSHARE_TESTING.md#platform-rollout-acceptance) and [delivery rules](RQUICKSHARE_OPERATIONS.md#platform-delivery-after-linux-stabilization). Stages describe dependencies, not release dates or authorization to publish.
+Stages 1–3 are under integration following the 1.0.3 release baseline. Advance one stage at a time with a scoped change, the [architecture boundaries](RQUICKSHARE_ARCHITECTURE.md#portable-service-design), [acceptance matrix](RQUICKSHARE_TESTING.md#platform-rollout-acceptance) and [delivery rules](RQUICKSHARE_OPERATIONS.md#platform-delivery-after-linux-stabilization). Stages describe dependencies, not release dates or authorization to publish.
 
 | Stage | Scope and exit condition |
 | --- | --- |
@@ -35,7 +35,7 @@ Only stage 0 is active. Complete the Linux release before starting portability w
 
 ## Platform rollout addendum: external reference evaluation
 
-This supplement preserves the original stage order, scope and exit gates. Only stage 0 remains active. The [asulwer fork](https://github.com/asulwer/rquickshare) is a design and test reference, not a replacement architecture or a source for direct code imports. Its documented capabilities and source modules are not independent acceptance evidence.
+This supplement preserves the original stage order, scope and exit gates. The [asulwer fork](https://github.com/asulwer/rquickshare) is a design and test reference, not a replacement architecture or a source for direct code imports. Its documented capabilities and source modules are not independent acceptance evidence.
 
 | Applicable stage | Additional evaluation |
 | --- | --- |
@@ -47,13 +47,20 @@ This supplement preserves the original stage order, scope and exit gates. Only s
 
 Use the reference project's [known limitations](https://github.com/asulwer/rquickshare/blob/HEAD/KNOWN_ISSUES.md) to derive regression cases for radio coexistence, first-connection failure, out-of-order protocol messages and interrupted discovery. Verify observations independently. No AirDrop implementation is established by this reference.
 
-### mDNS dependency evaluation
+### mDNS and portability integration
 
-The current core manifest references Martichou's unsolicited-announcement fork. Compare the published [mdns-sd](https://crates.io/crates/mdns-sd) crate (the reference fork declares 0.21), a maintained upstream revision with a minimal independently implemented patch if necessary, and platform DNS-SD adapters if the portable library cannot meet the contract. Prefer a maintained published dependency with a reproducible lockfile.
+The portable core uses the published `mdns-sd 0.23.1` dependency with IPv4-only discovery and advertisement. Preserve the existing device-name settings limit and truncate only the wire TXT encoding on UTF-8 boundaries. Re-register the current service to refresh announcements. Verify Linux parity, native target builds, dependency advisories and regenerated Fedora license evidence before acceptance. Dual-stack and workspace changes remain separate evaluations.
 
-Before selecting a replacement, inventory current API usage including forced re-announcement, compare upstream release notes and advisories, verify license and minimum Rust version, and test registration, re-announcement, browsing, removal, visibility changes, interface changes, IPv4/IPv6, malformed input, cancellation and shutdown. Confirm actual Android interoperability and Linux parity, then verify locked builds on Windows and macOS. Keep detailed security findings in restricted records. No dependency change or security conclusion is implied by this evaluation.
+### Windows LAN readiness
 
+The Windows NTFS backend uses held receive and send authority. The diagnostic peer client exercises actual core discovery, session-owned outbound dispatch and explicit incoming consent. The Windows desktop IPC controller remains an evaluation prototype. Its simulated transfers do not establish native UI or peer acceptance.
 
-## Validation state
+| Gate | Current evidence |
+| --- | --- |
+| Portable core and Linux contracts | Integration changes require locked builds and Linux regressions. |
+| Windows storage and evaluation IPC | Native MSVC checks passed on the prior implementation. The integrated revision requires fresh checks. |
+| Physical LAN | Windows ↔ Android and Windows ↔ Linux transfers, interruption and consent remain untested. |
+| Fedora packaging | Regenerate and review locked dependency notices before any RPM candidate build. |
+| Windows desktop | Production IPC binding, lifecycle and C# interoperability remain open. |
 
-Stages 1–10 have no acceptance evidence for this rollout. No new platform or protocol is supported by this plan. Track the current gate and remaining risks here when evidence changes. Broader Mode B coverage and upstream maintenance limitations remain open. Prior 1.0.1 stable checks and owner-reported installed smoke acceptance do not establish later release readiness. Keep the residual coverage audit separate from release acceptance. See [Testing](RQUICKSHARE_TESTING.md) and the [Release Contract](RELEASE_CONTRACT.md).
+The initial storage scope is local NTFS. Network shares and other filesystems are unsupported. Abrupt termination during the narrow publication transition can leave an unpublished staging file; safe recovery remains open. See [Testing](RQUICKSHARE_TESTING.md) and [the Release Contract](RELEASE_CONTRACT.md). No support-matrix or release authorization follows from portability source changes.

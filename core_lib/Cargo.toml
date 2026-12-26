@@ -16,6 +16,28 @@ path = "src/bin.rs"
 name = "rquickshare-daemon"
 path = "src/native_daemon.rs"
 
+[[bin]]
+name = "rquickshare-lan-diag"
+path = "src/lan_diag.rs"
+
+[[bin]]
+name = "rquickshare-win-host"
+path = "src/win_host.rs"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", features = ["full"], optional = true }
 rustix = { version = "1.0", features = ["fs", "net", "process"] }
@@ -39,7 +61,7 @@ hkdf = "0.12"
 hmac = "0.12"
 libaes = "0.7"
 log = "0.4"
-mdns-sd = { git = "https://github.com/Martichou/mdns-sd", branch = "unsolicited" }
+mdns-sd = "=0.23.1"
 mime_guess = "2.0"
 num-bigint = "0.4"
 once_cell = "1.20"

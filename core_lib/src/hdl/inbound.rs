@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::FileExt;
 use std::path::{Component, Path};
 use std::time::Duration;
 #[cfg(all(feature = "experimental", target_os = "linux"))]
@@ -324,7 +323,7 @@ fn prepare_inbound_files_at(
     })
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "windows"))))]
 pub(crate) fn materialize_safe_destination_at(
     download_dir: &Path,
     destination: &Path,
@@ -607,7 +606,7 @@ pub struct InboundRequest<S = TcpStream> {
     receive_root: Option<crate::receive::Root>,
     #[cfg(target_os = "linux")]
     pending_files: Option<crate::received_files::PendingFiles>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     publications: std::collections::HashMap<i64, crate::receive::Publication>,
 }
 
@@ -645,7 +644,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
             receive_root: None,
             #[cfg(target_os = "linux")]
             pending_files: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             publications: std::collections::HashMap::new(),
         }
     }
@@ -685,13 +684,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
     }
 
     fn finish_received(&mut self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if crate::sessions::terminal(&self.state.state) {
             // Unlinked incomplete members disappear on close; completed links remain.
             for file in self.state.transferred_files.values_mut() {
                 file.file.take();
             }
             self.publications.clear();
+            #[cfg(target_os = "linux")]
             if let Some(pending) = self.pending_files.take() {
                 if let Some(session) = self.session.as_mut() {
                     session.completed_files = if self.state.state == State::Finished {
@@ -1483,7 +1483,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                             anyhow!("File payload received before destination file was opened")
                         })?;
                         if !chunk.body().is_empty() {
-                            file.write_all_at(chunk.body(), current_offset as u64)?;
+                            crate::platform::write_all_at(
+                                file,
+                                chunk.body(),
+                                current_offset as u64,
+                            )?;
                             file_internal.bytes_transferred = new_offset;
 
                             self.update_state(
@@ -1505,17 +1509,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                         }
 
                         if is_final_chunk {
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "windows"))]
                             let file_internal = self
                                 .state
                                 .transferred_files
                                 .get(&payload_id)
                                 .ok_or_else(|| anyhow!("Missing final file metadata"))?;
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "windows"))]
                             let file = file_internal.file.as_ref().ok_or_else(|| {
                                 anyhow!("File payload received before destination file was opened")
                             })?;
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "windows"))]
                             if let Some(publication) = self.publications.get(&payload_id) {
                                 publication
                                     .publish(file, file_internal.total_size as u64)
@@ -1534,7 +1538,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                                         anyhow!("Cannot record completed received file")
                                     })?;
                             }
-                            #[cfg(target_os = "linux")]
+                            #[cfg(any(target_os = "linux", target_os = "windows"))]
                             if let Some(publication) = self.publications.remove(&payload_id) {
                                 publication
                                     .sync()
@@ -2007,7 +2011,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
 
     async fn accept_transfer(&mut self) -> Result<(), anyhow::Error> {
         let ids: Vec<i64> = self.state.transferred_files.keys().cloned().collect();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         let mut prepared = Vec::with_capacity(ids.len());
         for id in ids {
             let mfi = self
@@ -2020,14 +2024,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                 .receive_root
                 .as_ref()
                 .ok_or_else(|| anyhow!("Receive directory is unavailable"))?;
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             {
                 let file = root
                     .create_file(&mfi.file_url)
                     .map_err(|_| anyhow!("Cannot create received file safely"))?;
                 mfi.file = Some(file);
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             {
                 let (file, publication) = root
                     .stage_file(&mfi.file_url)
@@ -2035,7 +2039,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> InboundRequest<S> {
                 prepared.push((id, file, publication));
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         for (id, file, publication) in prepared {
             self.state
                 .transferred_files
@@ -3429,6 +3433,7 @@ mod security_tests {
                                 crate::sessions::details::DetailsStatus::Ready
                             );
                             assert!(snapshot.received_text.is_none());
+                            #[cfg(target_os = "linux")]
                             assert!(snapshot.received_files.is_none());
                             assert_eq!(snapshot.details.transferred_bytes, 0);
                         }

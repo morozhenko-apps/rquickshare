@@ -81,7 +81,11 @@ async fn given_invalid_replacement_when_probe_is_pending_then_old_candidate_is_d
             &[("n", "bad")][..],
         )
         .unwrap();
-        events.send(ServiceEvent::ServiceResolved(invalid)).unwrap();
+        events
+            .send(ServiceEvent::ServiceResolved(Box::new(
+                invalid.as_resolved_service(),
+            )))
+            .unwrap();
         old.result.closed().await;
         token.cancel();
     };
@@ -246,17 +250,20 @@ struct Probe {
     result: oneshot::Sender<std::io::Result<()>>,
 }
 
-fn service(name: &str, addresses: &str, display: &str) -> mdns_sd::ServiceInfo {
+fn service(name: &str, addresses: &str, display: &str) -> Box<ResolvedService> {
     let encoded = crate::utils::gen_mdns_endpoint_info(DeviceType::Phone as u8, display);
-    mdns_sd::ServiceInfo::new(
-        "_FC9F5ED42C8A._tcp.local.",
-        name,
-        "fixture.local.",
-        addresses,
-        4242,
-        &[("n", encoded.as_str())][..],
+    Box::new(
+        mdns_sd::ServiceInfo::new(
+            "_FC9F5ED42C8A._tcp.local.",
+            name,
+            "fixture.local.",
+            addresses,
+            4242,
+            &[("n", encoded.as_str())][..],
+        )
+        .unwrap()
+        .as_resolved_service(),
     )
-    .unwrap()
 }
 
 async fn run(

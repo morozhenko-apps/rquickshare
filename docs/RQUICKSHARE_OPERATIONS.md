@@ -153,6 +153,20 @@ Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release 
 | Windows 11 x64 | Native MSVC build, signed installer, upgrade and removal | Select one installer format before evaluating WinGet |
 | macOS ARM64 | Native app bundle, signing, notarization, install and replacement | DMG before evaluating Homebrew Cask |
 
+### Native Windows MSVC CI gate (Stage 3 / Stage 4A)
+
+`.github/workflows/windows-host-ci.yml` runs on `windows-latest` with the stable `x86_64-pc-windows-msvc` toolchain, locked dependencies and `protoc` on `PATH`. It triggers on pushes to `feat/**`, on pull requests targeting `dev` or `master`, and on manual dispatch; it uses read-only `contents` permission, publishes no artifacts and performs no release action.
+
+From `core_lib`, the gate executes the native Windows runtime tests and binaries:
+
+- Stage 3 storage: `cargo test --lib --locked receive::windows::tests` (NTFS safe receive, junction/reparse rejection, TOCTOU, publication and cleanup) and `cargo test --lib --locked platform::windows_source::tests` (outgoing held-source authority).
+- Windows filename validation: `cargo test --lib --locked given_windows_`. The `platform::windows_name` module has no inline test module; its portable validation tests live in `platform::tests` under names starting with `given_windows_`.
+- Stage 4A host: `cargo test --lib --locked windows_host::` in default and `--no-default-features` modes (evaluation IPC framing, version negotiation, correlation, bounded event queues, lifecycle, and the Windows named-pipe, per-user DACL, caller SID/session, remote-client rejection and single-instance tests).
+- Diagnostics: `cargo test --lib --locked diagnostics::`.
+- Binaries: `cargo build --locked --bin rquickshare-lan-diag --bin rquickshare-win-host`, then `rquickshare-lan-diag.exe --json --check-lan` and `rquickshare-win-host.exe --smoke-self-check`. The smoke check resolves the current user SID, builds the per-user security descriptor and acquires the single-instance mutex; it does not print the raw SID.
+
+A passing run raises these native Windows checks to `RUNTIME VERIFIED`. It does not establish `ACCEPTED`: physical Android LAN peer interoperability, interoperability with a C# `System.Text.Json` IPC client, the WinUI 3 shell and a signed installer remain separate open gates. A Windows GNU cross-build from Linux is not a substitute for this gate.
+
 Separate core and adapter checks, UI builds, packaging, installed tests, physical exchanges and public verification. A cross-build proves compilation only. Give each platform a separate delivery job and result. Use separate release scopes when platforms need independent schedules. Within one frozen release every enabled target must pass the shared pre-delivery gate. Preserve independent destination results and retry only outstanding work.
 
 Before enabling a platform, define package identity, update ownership, active-transfer behavior and recovery to a compatible signed build. Verify single-instance startup, opt-in login, clean removal and settings preservation. If a stage regresses Linux, revert the isolated change before proceeding. Keep unaccepted targets out of release selection. Never downgrade storage safeguards or overwrite published artifacts to recover.

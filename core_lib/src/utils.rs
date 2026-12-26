@@ -115,6 +115,48 @@ pub(crate) fn parse_mdns_endpoint_id(fullname: &str) -> Option<UnverifiedEndpoin
     Some(UnverifiedEndpointHint(endpoint))
 }
 
+/// RFC 1035 §3.3.14 / RFC 6763 §6.1 maximum length of a single DNS TXT `<character-string>`.
+pub const DNS_TXT_MAX_STRING_BYTES: usize = u8::MAX as usize;
+/// Length of the `"n="` key-value prefix in the Quick Share mDNS TXT record.
+pub const MDNS_TXT_NAME_KEY_PREFIX_BYTES: usize = "n=".len();
+/// Maximum unpadded Base64 payload bytes fitting alongside `"n="` in one DNS TXT string.
+pub const MDNS_TXT_MAX_BASE64_BYTES: usize =
+    DNS_TXT_MAX_STRING_BYTES - MDNS_TXT_NAME_KEY_PREFIX_BYTES;
+/// Maximum raw binary bytes whose `URL_SAFE_NO_PAD` Base64 encoding fits within `MDNS_TXT_MAX_BASE64_BYTES`.
+pub const MDNS_TXT_MAX_RAW_BYTES: usize = (MDNS_TXT_MAX_BASE64_BYTES / 4) * 3;
+/// Fixed binary header of the Quick Share mDNS `n=` payload (1 flag + 16 random + 1 length byte).
+pub const MDNS_ENDPOINT_INFO_HEADER_BYTES: usize = 1 + 16 + 1;
+/// Maximum UTF-8 device-name bytes that fit in a single RFC-valid mDNS TXT `n=` record.
+pub const MDNS_MAX_NAME_BYTES: usize = MDNS_TXT_MAX_RAW_BYTES - MDNS_ENDPOINT_INFO_HEADER_BYTES;
+
+const _: () = {
+    const fn base64_unpadded_len(raw_bytes: usize) -> usize {
+        (raw_bytes / 3) * 4
+            + match raw_bytes % 3 {
+                0 => 0,
+                1 => 2,
+                _ => 3,
+            }
+    }
+    assert!(
+        MDNS_TXT_NAME_KEY_PREFIX_BYTES + base64_unpadded_len(MDNS_TXT_MAX_RAW_BYTES)
+            <= DNS_TXT_MAX_STRING_BYTES
+    );
+    assert!(
+        MDNS_TXT_NAME_KEY_PREFIX_BYTES + base64_unpadded_len(MDNS_TXT_MAX_RAW_BYTES + 1)
+            > DNS_TXT_MAX_STRING_BYTES
+    );
+};
+
+/// Truncate a UTF-8 string to at most `max_bytes` on a valid Unicode scalar boundary.
+pub(crate) fn truncate_utf8_prefix(value: &str, max_bytes: usize) -> &str {
+    let mut len = value.len().min(max_bytes);
+    while !value.is_char_boundary(len) {
+        len -= 1;
+    }
+    &value[..len]
+}
+
 pub fn gen_mdns_endpoint_info(device_type: u8, device_name: &str) -> String {
     let mut record = Vec::new();
 
@@ -125,14 +167,11 @@ pub fn gen_mdns_endpoint_info(device_type: u8, device_name: &str) -> String {
     let unknown_bytes = rand::rng().random::<[u8; 16]>();
     record.extend_from_slice(&unknown_bytes);
 
-    let device_name_bytes = device_name.as_bytes();
-    let mut name_len = device_name_bytes.len().min(u8::MAX as usize);
-    while !device_name.is_char_boundary(name_len) {
-        name_len -= 1;
-    }
+    let truncated = truncate_utf8_prefix(device_name, MDNS_MAX_NAME_BYTES);
+    let device_name_bytes = truncated.as_bytes();
 
-    record.push(name_len as u8);
-    record.extend_from_slice(&device_name_bytes[..name_len]);
+    record.push(device_name_bytes.len() as u8);
+    record.extend_from_slice(device_name_bytes);
 
     URL_SAFE_NO_PAD.encode(&record)
 }
@@ -474,12 +513,58 @@ mod tests {
 
     #[test]
     fn test_gen_mdns_info_truncates_multibyte_name_on_utf8_boundary() {
-        let info = gen_mdns_endpoint_info(DeviceType::Laptop as u8, &"é".repeat(200));
+        // Arrange
+        let input = "é".repeat(200);
+        let expected_chars = MDNS_MAX_NAME_BYTES / "é".len();
+
+        // Act
+        let info = gen_mdns_endpoint_info(DeviceType::Laptop as u8, &input);
         let (device_type, device_name) = parse_mdns_endpoint_info(&info).unwrap();
 
+        // Assert
         assert_eq!(device_type, DeviceType::Laptop);
-        assert_eq!(device_name.len(), 254);
-        assert_eq!(device_name, "é".repeat(127));
+        assert!(MDNS_TXT_NAME_KEY_PREFIX_BYTES + info.len() <= DNS_TXT_MAX_STRING_BYTES);
+        assert_eq!(device_name.len(), expected_chars * "é".len());
+        assert_eq!(device_name, "é".repeat(expected_chars));
+    }
+
+    #[test]
+    fn given_boundary_lengths_and_unicode_classes_when_encoding_mdns_txt_then_rfc1035_limit_and_utf8_hold(
+    ) {
+        // Arrange: test 170, 171, 172, 237, and 255 byte targets across ASCII, Cyrillic, CJK, emoji, and mixed Unicode.
+        let targets = [
+            MDNS_MAX_NAME_BYTES - 1,
+            MDNS_MAX_NAME_BYTES,
+            MDNS_MAX_NAME_BYTES + 1,
+            crate::identity::MAX_NAME_BYTES,
+            DNS_TXT_MAX_STRING_BYTES,
+        ];
+        let mut inputs = Vec::new();
+        for target in targets {
+            inputs.push("a".repeat(target));
+            inputs.push("Д".repeat(target.div_ceil("Д".len())));
+            inputs.push("漢".repeat(target.div_ceil("漢".len())));
+            inputs.push("🧩".repeat(target.div_ceil("🧩".len())));
+            let mixed_unit = "AД漢🧩";
+            inputs.push(mixed_unit.repeat(target.div_ceil(mixed_unit.len())));
+        }
+
+        // Act / Assert
+        for input in inputs {
+            let expected = truncate_utf8_prefix(&input, MDNS_MAX_NAME_BYTES);
+            let encoded = gen_mdns_endpoint_info(DeviceType::Phone as u8, &input);
+            assert!(
+                MDNS_TXT_NAME_KEY_PREFIX_BYTES + encoded.len() <= DNS_TXT_MAX_STRING_BYTES,
+                "TXT length {} exceeded RFC 1035 limit for input bytes={}",
+                MDNS_TXT_NAME_KEY_PREFIX_BYTES + encoded.len(),
+                input.len()
+            );
+            assert!(URL_SAFE_NO_PAD.decode(&encoded).is_ok());
+            let (kind, decoded) = parse_mdns_endpoint_info(&encoded).unwrap();
+            assert_eq!(kind, DeviceType::Phone);
+            assert_eq!(decoded, expected);
+            assert!(decoded.len() <= MDNS_MAX_NAME_BYTES);
+        }
     }
 
     #[test]

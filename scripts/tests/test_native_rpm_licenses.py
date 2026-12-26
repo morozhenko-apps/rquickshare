@@ -26,6 +26,18 @@ class FedoraNoticeTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 notices.parse_expression(value)
 
+    def test_given_cargo_tree_package_rows_when_parsed_then_preserve_identities(self):
+        tree = ("root v1.0.0 (/build/source)\n"
+                "socket-pktinfo v0.4.3\n"
+                "flume v0.12.0 (*)\n"
+                "mdns-sd v0.23.1 (registry+https://example.invalid/index)\n"
+                "socket-pktinfo v0.4.3 (*)\n")
+        self.assertEqual(notices.linked_packages(tree),
+                         {"root-1.0.0", "socket-pktinfo-0.4.3", "flume-0.12.0", "mdns-sd-0.23.1"})
+        for value in ("", "unknown", "MIT: example v1.0.0", "example", "example v1.0.0 extra"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                notices.linked_packages(value)
+
     def test_given_equal_documents_and_source_only_data_when_rendering_then_preserve_distinct_mappings(self):
         graph = {"root-1.0": "GPL-3.0-only", "a-1.0": "MIT", "libdbus-sys-0.2.5": "MIT"}
         common = b"Original synthetic license text\nCopyright synthetic A\n"
@@ -105,8 +117,8 @@ class FedoraNoticeTests(unittest.TestCase):
         self.assertIn("(Apache-2.0 OR MIT)", policy["binary_licenses"])
         self.assertIn("CC0-1.0", policy["binary_licenses"])
         self.assertIn("Unicode-DFS-2016", policy["binary_licenses"])
-        self.assertEqual(policy["evidence"]["linked_count"], 249)
-        self.assertEqual(policy["evidence"]["vendor_count"], 429)
+        self.assertEqual(policy["evidence"]["linked_count"], 247)
+        self.assertEqual(policy["evidence"]["vendor_count"], 418)
 
 
 if __name__ == "__main__":

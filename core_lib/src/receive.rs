@@ -3,7 +3,7 @@ use std::{
     fmt,
     fs::File,
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
 };
 
@@ -15,11 +15,16 @@ pub(crate) struct Directory {
     #[cfg(target_os = "linux")]
     authority: Option<Arc<File>>,
 }
+#[cfg(windows)]
+mod windows;
+
 #[derive(Clone)]
 pub(crate) struct Root {
     display: PathBuf,
     #[cfg(target_os = "linux")]
     authority: Arc<File>,
+    #[cfg(windows)]
+    windows: windows::WindowsRoot,
 }
 impl fmt::Debug for ReceivePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -93,7 +98,13 @@ impl Directory {
             let display = std::fs::read_link(format!("/proc/self/fd/{}", authority.as_raw_fd()))?;
             Ok(Root { display, authority })
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let windows = windows::WindowsRoot::pin(&self.path)?;
+            let display = windows.display().to_path_buf();
+            Ok(Root { display, windows })
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             let display = self.path.canonicalize()?;
             if !display.is_dir() {
@@ -118,6 +129,15 @@ impl Root {
             self.display.clone()
         }
     }
+    #[cfg(windows)]
+    pub(crate) fn open_received(&self, relative: &str) -> io::Result<File> {
+        self.windows.open_received(relative)
+    }
+    #[cfg(windows)]
+    pub(crate) fn stage_file(&self, destination: &Path) -> io::Result<(File, Publication)> {
+        let (file, inner) = self.windows.stage_file(destination)?;
+        Ok((file, Publication { inner }))
+    }
     #[cfg(target_os = "linux")]
     pub(crate) fn open_received(&self, relative: &str) -> io::Result<File> {
         use rustix::fs::{openat2, Mode, OFlags, ResolveFlags};
@@ -129,7 +149,7 @@ impl Root {
             ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
         )?))
     }
-    #[cfg(any(test, not(target_os = "linux")))]
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "windows"))))]
     pub(crate) fn create_file(&self, destination: &Path) -> io::Result<File> {
         #[cfg(target_os = "linux")]
         {
@@ -148,7 +168,7 @@ impl Root {
         #[cfg(not(target_os = "linux"))]
         {
             let destination =
-                crate::hdl::inbound::materialize_safe_destination_at(&self.display, destination)
+                crate::hdl::materialize_safe_destination_at(&self.display, destination)
                     .map_err(|_| io::ErrorKind::PermissionDenied)?;
             std::fs::OpenOptions::new()
                 .write(true)
@@ -164,7 +184,7 @@ impl Root {
         let components = relative
             .components()
             .map(|component| match component {
-                Component::Normal(name) => Ok(name),
+                std::path::Component::Normal(name) => Ok(name),
                 _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
             })
             .collect::<io::Result<Vec<_>>>()?;
@@ -264,6 +284,26 @@ impl Publication {
     }
     pub(crate) fn sync(&self) -> io::Result<()> {
         self.parent.sync_all()
+    }
+}
+
+#[cfg(windows)]
+pub(crate) struct Publication {
+    inner: windows::WindowsPublication,
+}
+#[cfg(windows)]
+impl fmt::Debug for Publication {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReceivePublication").finish_non_exhaustive()
+    }
+}
+#[cfg(windows)]
+impl Publication {
+    pub(crate) fn publish(&self, file: &File, size: u64) -> io::Result<()> {
+        self.inner.publish(file, size)
+    }
+    pub(crate) fn sync(&self) -> io::Result<()> {
+        self.inner.sync()
     }
 }
 

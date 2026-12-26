@@ -113,6 +113,8 @@ pub struct NativeRuntime {
     startup: Option<Startup>,
     started: bool,
     configuration_only: bool,
+    #[cfg(test)]
+    capabilities: crate::platform::capabilities::CapabilitySet,
 }
 
 impl NativeRuntime {
@@ -127,6 +129,10 @@ impl NativeRuntime {
     }
     pub(super) fn is_configuration_only(&self) -> bool {
         self.configuration_only
+    }
+    #[cfg(test)]
+    pub(crate) fn capabilities(&self) -> &crate::platform::capabilities::CapabilitySet {
+        &self.capabilities
     }
     pub(super) fn restart_if_idle(&mut self) -> bool {
         if self.drain_events().is_err()
@@ -275,6 +281,8 @@ impl NativeRuntime {
             startup: None,
             started: true,
             configuration_only: false,
+            #[cfg(test)]
+            capabilities: crate::platform::capabilities::CapabilitySet::for_current_target(),
         }
     }
 

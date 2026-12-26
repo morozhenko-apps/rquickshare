@@ -13,6 +13,7 @@ use zbus::{Connection, Message};
 use super::native_settings::{
     Base, CardMode, DirectoryIntent, Edit, Snapshot, Source, Store, StoreError, Values,
 };
+use crate::platform::contracts::SettingsStoreContract;
 use crate::receive::Directory;
 
 pub const INTERFACE: &str = "io.github.morozhenko_apps.RQuickShare.Settings2";
@@ -316,6 +317,21 @@ impl SettingsOwner {
         running_port: i32,
         connection: Connection,
     ) -> Self {
+        Self::spawn_with_store(store, initial, epoch, running, running_port, connection)
+    }
+    pub(super) fn spawn_with_store<S>(
+        store: S,
+        initial: Result<Snapshot, StoreError>,
+        epoch: u128,
+        running: bool,
+        running_port: i32,
+        connection: Connection,
+    ) -> Self
+    where
+        S: SettingsStoreContract<Snapshot = Snapshot, Edit = Edit, Base = Base, Error = StoreError>
+            + Send
+            + 'static,
+    {
         let mut view = SettingsView::unavailable(epoch);
         let active_directory = initial
             .as_ref()
@@ -433,8 +449,8 @@ impl Drop for SettingsOwner {
     }
 }
 
-struct Writer<I> {
-    store: Option<Store<I>>,
+struct Writer<S> {
+    store: Option<S>,
     requests: mpsc::Receiver<Command>,
     apply: mpsc::Sender<Apply>,
     view: Arc<Mutex<SettingsView>>,
@@ -447,7 +463,12 @@ struct Writer<I> {
     stop: CancellationToken,
     outstanding: Arc<AtomicUsize>,
 }
-impl<I: super::native_settings::PersistenceIo + Send + 'static> Writer<I> {
+impl<S> Writer<S>
+where
+    S: SettingsStoreContract<Snapshot = Snapshot, Edit = Edit, Base = Base, Error = StoreError>
+        + Send
+        + 'static,
+{
     fn view(&self) -> SettingsView {
         let view = self
             .view
@@ -492,7 +513,7 @@ impl<I: super::native_settings::PersistenceIo + Send + 'static> Writer<I> {
                                     .map(RootUpdate::Replace),
                             };
                             root.and_then(|root| {
-                                store.save(edit).map(|snapshot| {
+                                store.save_edit(edit).map(|snapshot| {
                                     let root = match root {
                                         RootUpdate::Retain => match snapshot
                                             .values
@@ -519,7 +540,7 @@ impl<I: super::native_settings::PersistenceIo + Send + 'static> Writer<I> {
                             })
                         }
                         None => store
-                            .load()
+                            .load_snapshot()
                             .map(|snapshot| (snapshot, Ok(RootUpdate::Retain), false)),
                     }
                 };

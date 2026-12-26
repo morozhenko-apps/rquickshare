@@ -215,7 +215,8 @@ mod tests {
     }
 
     #[test]
-    fn given_same_receiver_identity_when_encoded_for_ble_and_mdns_then_endpoint_and_name_agree() {
+    fn given_same_receiver_identity_when_encoded_for_ble_and_mdns_then_route_identity_and_wire_names_are_preserved(
+    ) {
         use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
         // Arrange: compare two independent real production encoders and the
@@ -225,6 +226,8 @@ mod tests {
             String::new(),
             "A".into(),
             "Alcotester".into(),
+            "x".repeat(crate::utils::MDNS_MAX_NAME_BYTES),
+            "x".repeat(crate::utils::MDNS_MAX_NAME_BYTES + 1),
             "é".repeat(118),
             "x".repeat(crate::identity::MAX_NAME_BYTES),
         ];
@@ -261,7 +264,8 @@ mod tests {
                         crate::utils::parse_mdns_endpoint_info(&txt).unwrap();
 
                     // Assert: the endpoint never changes across the BLE/mDNS
-                    // boundary, nor does an allowed name or device class.
+                    // boundary, nor does the device class. BLE preserves the stored
+                    // name; mDNS is constrained by its TXT wire boundary.
                     let connection_len = u32::from_be_bytes(ble[4..8].try_into().unwrap()) as usize;
                     let connection = &ble[8..8 + connection_len];
                     assert_eq!(connection[0], 0x23);
@@ -272,7 +276,9 @@ mod tests {
                     assert_eq!(usize::from(info[17]), name.len());
                     assert_eq!(&info[18..], name.as_bytes());
                     assert_eq!(type_from_mdns, expected_device.clone());
-                    assert_eq!(name_from_mdns, *name);
+                    let expected_mdns =
+                        crate::utils::truncate_utf8_prefix(name, crate::utils::MDNS_MAX_NAME_BYTES);
+                    assert_eq!(name_from_mdns, expected_mdns);
                 }
             }
         }

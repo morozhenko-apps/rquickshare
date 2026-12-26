@@ -28,6 +28,8 @@ mod byte_payload;
 pub mod channel;
 #[cfg(target_os = "linux")]
 pub mod clipboard_image;
+#[doc(hidden)]
+pub mod diagnostics;
 mod errors;
 mod file_reader;
 #[cfg(target_os = "linux")]
@@ -39,6 +41,7 @@ mod manager;
 #[cfg(target_os = "linux")]
 pub mod memory_source;
 mod peer_authentication;
+mod platform;
 #[cfg(target_os = "linux")]
 pub mod prepared_source;
 mod preview_payload;
@@ -51,11 +54,15 @@ pub mod sessions;
 pub mod settings;
 mod utils;
 pub mod visibility;
+pub mod windows_host;
 
 pub use hdl::{
     EndpointInfo, ManagedEphemeralFile, OutboundPayload, State, MANAGED_EPHEMERAL_FILE_PREFIX,
 };
 pub use manager::SendInfo;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use platform::windows_source::WindowsOpenedSelection;
 pub use utils::{system_hostname, DeviceType};
 pub use visibility::{Visibility, VisibilityError, VisibilityReader};
 

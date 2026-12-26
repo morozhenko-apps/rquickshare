@@ -1,4 +1,4 @@
-use mdns_sd::{AddrType, ServiceDaemon, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
 use tokio::sync::broadcast::Receiver;
 use tokio_util::sync::CancellationToken;
 
@@ -54,8 +54,11 @@ impl MDnsServer {
     ) -> Result<Self, anyhow::Error> {
         let service_info = Self::build_service(endpoint_id, service_port, DeviceType::Laptop)?;
 
+        let daemon = ServiceDaemon::new()?;
+        daemon.disable_interface(IfKind::IPv6)?;
+
         Ok(Self {
-            daemon: ServiceDaemon::new()?,
+            daemon,
             service_info,
             ble_receiver,
             receiver_refresh_receiver,
@@ -155,8 +158,8 @@ impl MDnsServer {
                     if visibility == Visibility::Visible || visibility == Visibility::Temporarily {
                         // Android can sometime not see the mDNS service if the service
                         // was running BEFORE Android started the Discovery phase for QuickShare.
-                        // So resend a broadcast if there's a android device sending.
-                        self.daemon.register_resend(self.service_info.get_fullname())?;
+                        // Re-registering the active ServiceInfo emits an unsolicited announcement.
+                        self.daemon.register(self.service_info.clone())?;
                         crate::receiver_trace::event(crate::receiver_trace::Event::MdnsResend);
                     } else {
                         self.daemon.register(self.service_info.clone())?;
@@ -172,7 +175,7 @@ impl MDnsServer {
                             }
 
                             debug!("{INNER_NAME}: receiver slot0 requested mDNS resend");
-                            self.daemon.register_resend(self.service_info.get_fullname())?;
+                            self.daemon.register(self.service_info.clone())?;
                         crate::receiver_trace::event(crate::receiver_trace::Event::MdnsResend);
                         }
                         ReceiverRefreshAction::Disable => {
@@ -226,16 +229,24 @@ impl MDnsServer {
         let name = gen_mdns_name(endpoint_id);
         let endpoint_info = gen_mdns_endpoint_info(device_type as u8, display_name);
 
+        let host_name = if hostname.ends_with(".local.") {
+            hostname.to_owned()
+        } else if hostname.ends_with(".local") {
+            format!("{hostname}.")
+        } else {
+            format!("{hostname}.local.")
+        };
         let properties = [("n", endpoint_info)];
-        let si = ServiceInfo::new(
+        let mut si = ServiceInfo::new(
             "_FC9F5ED42C8A._tcp.local.",
             &name,
-            hostname,
+            &host_name,
             "",
             service_port,
             &properties[..],
         )?
-        .enable_addr_auto(AddrType::V4);
+        .enable_addr_auto();
+        si.set_interfaces(vec![IfKind::IPv4]);
 
         Ok(si)
     }
@@ -338,7 +349,7 @@ mod tests {
             )
             .unwrap()
             .1,
-            max
+            crate::utils::truncate_utf8_prefix(&max, crate::utils::MDNS_MAX_NAME_BYTES)
         );
     }
 
@@ -386,7 +397,13 @@ mod tests {
                         let (found_kind, found_name) =
                             crate::utils::parse_mdns_endpoint_info(txt).unwrap();
                         assert_eq!(found_kind, *kind);
-                        assert_eq!(found_name, *name);
+                        assert_eq!(
+                            found_name,
+                            crate::utils::truncate_utf8_prefix(
+                                name,
+                                crate::utils::MDNS_MAX_NAME_BYTES
+                            )
+                        );
                     }
                 }
             }
@@ -436,7 +453,10 @@ mod tests {
                 let txt = renamed.get_properties().get("n").unwrap().val_str();
                 let (found_kind, found_name) = crate::utils::parse_mdns_endpoint_info(txt).unwrap();
                 assert_eq!(found_kind, DeviceType::Laptop);
-                assert_eq!(found_name, *name);
+                assert_eq!(
+                    found_name,
+                    crate::utils::truncate_utf8_prefix(name, crate::utils::MDNS_MAX_NAME_BYTES)
+                );
                 assert_eq!(
                     renamed.get_fullname(),
                     format!(
@@ -501,27 +521,43 @@ mod tests {
             .unwrap()
             .val_str()
             .to_owned();
+        let cap = crate::utils::MDNS_MAX_NAME_BYTES;
         let cases = [
-            ("x".repeat(254), "x".repeat(254)),
-            ("x".repeat(255), "x".repeat(255)),
-            ("x".repeat(256), "x".repeat(255)),
-            ("é".repeat(127), "é".repeat(127)),
-            ("é".repeat(128), "é".repeat(127)),
-            ("🧩".repeat(63), "🧩".repeat(63)),
-            ("🧩".repeat(64), "🧩".repeat(63)),
-            (format!("{}éZ", "x".repeat(254)), "x".repeat(254)),
+            ("x".repeat(cap - 1), "x".repeat(cap - 1)),
+            ("x".repeat(cap), "x".repeat(cap)),
+            ("x".repeat(cap + 1), "x".repeat(cap)),
+            ("x".repeat(crate::identity::MAX_NAME_BYTES), "x".repeat(cap)),
+            (
+                "x".repeat(crate::utils::DNS_TXT_MAX_STRING_BYTES),
+                "x".repeat(cap),
+            ),
+            ("Д".repeat(cap / 2), "Д".repeat(cap / 2)),
+            ("Д".repeat(cap / 2 + 1), "Д".repeat(cap / 2)),
+            ("漢".repeat(cap / 3), "漢".repeat(cap / 3)),
+            ("漢".repeat(cap / 3 + 1), "漢".repeat(cap / 3)),
+            ("🧩".repeat(cap / 4), "🧩".repeat(cap / 4)),
+            ("🧩".repeat(cap / 4 + 1), "🧩".repeat(cap / 4)),
+            (format!("{}éZ", "x".repeat(cap - 1)), "x".repeat(cap - 1)),
+            (
+                format!("{}Д漢🧩", "x".repeat(cap - 4)),
+                format!("{}Д", "x".repeat(cap - 4)),
+            ),
         ];
 
         for (input, expected) in cases {
-            // Act: each rebuilt record must carry an intact UTF-8 prefix.
+            // Act: each rebuilt record must carry an intact UTF-8 prefix fitting RFC 1035 TXT.
             let renamed = MDnsServer::renamed_service(&original, endpoint, &input).unwrap();
             let encoded = renamed.get_properties().get("n").unwrap().val_str();
             let (kind, decoded) = crate::utils::parse_mdns_endpoint_info(encoded).unwrap();
 
-            // Assert: no partial UTF-8, different peer or modified base record.
+            // Assert: no partial UTF-8, RFC 1035 TXT <= 255, and owner untouched.
             assert_eq!(kind, DeviceType::Laptop);
             assert_eq!(decoded, expected, "input bytes={}", input.len());
-            assert!(decoded.len() <= 255);
+            assert!(decoded.len() <= cap);
+            assert!(
+                crate::utils::MDNS_TXT_NAME_KEY_PREFIX_BYTES + encoded.len()
+                    <= crate::utils::DNS_TXT_MAX_STRING_BYTES
+            );
             assert_eq!(renamed.get_fullname(), original.get_fullname());
             assert_eq!(renamed.get_hostname(), original.get_hostname());
             assert_eq!(renamed.get_port(), original.get_port());
@@ -550,5 +586,33 @@ mod tests {
             receiver_refresh_action(Err(tokio::sync::broadcast::error::RecvError::Closed)),
             ReceiverRefreshAction::Disable
         );
+    }
+
+    #[tokio::test]
+    async fn given_ipv4_only_mdns_daemon_when_reannounced_and_shutdown_then_identity_and_resend_succeed(
+    ) {
+        // Arrange
+        let daemon = ServiceDaemon::new().unwrap();
+        daemon.disable_interface(IfKind::IPv6).unwrap();
+        let service =
+            MDnsServer::named_service(*b"RQS1", 4567, DeviceType::Laptop, "workstation", "Desk")
+                .unwrap();
+        assert_eq!(service.get_hostname(), "workstation.local.");
+        assert!(service.is_addr_auto());
+
+        // Act: initial registration, forced re-announcement via register, unregister, and shutdown.
+        daemon.register(service.clone()).unwrap();
+        daemon.register(service.clone()).unwrap();
+        let unregister = daemon.unregister(service.get_fullname()).unwrap();
+        let _ = unregister.recv_async().await;
+        let shutdown = daemon.shutdown().unwrap();
+        let status = shutdown.recv_async().await.unwrap();
+
+        // Assert
+        assert_eq!(status, mdns_sd::DaemonStatus::Shutdown);
+        let txt = service.get_properties().get("n").unwrap().val_str();
+        let (kind, name) = crate::utils::parse_mdns_endpoint_info(txt).unwrap();
+        assert_eq!(kind, DeviceType::Laptop);
+        assert_eq!(name, "Desk");
     }
 }

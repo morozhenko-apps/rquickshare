@@ -1,0 +1,222 @@
+name: Windows host CI
+
+# Native Windows MSVC runtime gate for Stage 3 storage and the Stage 4A
+# per-user named-pipe host. Cross-compilation on Linux does not replace it.
+on:
+  pull_request:
+    branches: [dev, master]
+    paths:
+      - 'core_lib/**'
+      - 'native_desktop/Cargo.lock'
+      - 'native_desktop/packaging/licenses/**'
+      - 'app/main/src-tauri/Cargo.lock'
+      - 'scripts/native_rpm_licenses.py'
+      - '.github/workflows/windows-host-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-host-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-msvc:
+    name: Windows MSVC storage, host and IPC checks
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: core_lib
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install protoc
+        shell: pwsh
+        working-directory: .
+        env:
+          PROTOC_VERSION: '37.1'
+          PROTOC_SHA256: 45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP "protoc-$env:PROTOC_VERSION-win64.zip"
+          $destination = Join-Path $env:RUNNER_TEMP "protoc-$env:PROTOC_VERSION"
+          Invoke-WebRequest -Uri "https://github.com/protocolbuffers/protobuf/releases/download/v$env:PROTOC_VERSION/protoc-$env:PROTOC_VERSION-win64.zip" -OutFile $archive
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $env:PROTOC_SHA256) {
+            throw "protoc archive checksum mismatch"
+          }
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $bin = Join-Path $destination 'bin'
+          if (-not (Test-Path (Join-Path $bin 'protoc.exe'))) {
+            throw "protoc.exe is missing from the extracted archive"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          & (Join-Path $bin 'protoc.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Report toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustc -vV
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo -vV
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hostLine = (rustc -vV | Select-String -Pattern '^host:').Line
+          if ($hostLine -ne 'host: x86_64-pc-windows-msvc') {
+            throw "expected the x86_64-pc-windows-msvc host toolchain"
+          }
+
+      - name: Stage 3 NTFS safe receive tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked receive::windows::tests > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: receive::windows::tests" }
+
+      - name: Stage 3 outgoing held-source tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked platform::windows_source::tests > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: platform::windows_source::tests" }
+
+      - name: Windows filename validation tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # platform::windows_name has no inline test module; its validation
+          # tests live in platform::tests with names starting given_windows_.
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked given_windows_ > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: given_windows_" }
+
+      - name: Stage 4A host and IPC tests (default features)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked windows_host:: > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: windows_host::" }
+
+      - name: Stage 4A host and IPC tests (no default features)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked --no-default-features windows_host:: > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: --no-default-features windows_host::" }
+
+      - name: Exercise Windows production held-source adapter
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked --no-default-features given_windows_held_source_when_preparing_transfer > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          if (-not (Select-String -Path $log -Pattern '^running 1 test$')) { throw "expected one production adapter test" }
+
+      - name: Diagnostics tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked diagnostics:: > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
+          if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: diagnostics::" }
+
+      - name: Build diagnostic and host binaries
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build --locked --no-default-features --bin rquickshare-lan-diag --bin rquickshare-win-host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run LAN diagnostic readiness probe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = & .\target\debug\rquickshare-lan-diag.exe --json --check-lan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = ($output -join "`n") | ConvertFrom-Json
+          if ($null -eq $report) { throw "rquickshare-lan-diag produced no JSON report" }
+
+      - name: Run host smoke self-check
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\target\debug\rquickshare-win-host.exe --smoke-self-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  fedora-license-review:
+    name: Review changed locked Fedora dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect stale license evidence
+        id: evidence
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          policy = json.loads(Path("native_desktop/packaging/licenses/fedora-policy.json").read_text())
+          current = {name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
+                     for name in ("core_lib/Cargo.lock", "native_desktop/Cargo.lock")}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("stale=" + str(current != policy["evidence"]["locks"]).lower(), file=out)
+          PYTHON
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
+        if: steps.evidence.outputs.stale == 'true'
+      - name: Derive reviewable candidate from locked sources
+        if: steps.evidence.outputs.stale == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .cargo
+          cargo vendor --locked --versioned-dirs --manifest-path native_desktop/Cargo.toml --sync core_lib/Cargo.toml vendor > .cargo/config.toml
+          python3 scripts/native_rpm_licenses.py prepare
+          mkdir -p "$RUNNER_TEMP/license-review"
+          cp native_desktop/packaging/licenses/{fedora-policy.json,THIRD_PARTY_LICENSES.txt} "$RUNNER_TEMP/license-review/"
+      - name: Upload candidate notices for maintainer review
+        if: steps.evidence.outputs.stale == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: fedora-license-review
+          path: ${{ runner.temp }}/license-review/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Require reviewed license evidence
+        if: steps.evidence.outputs.stale == 'true'
+        run: |
+          echo "Review and commit the regenerated evidence before integration."
+          exit 1

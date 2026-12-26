@@ -70,6 +70,9 @@ Apply existing stable gates and [evidence rules](#evidence-and-execution) at eac
 | System AirDrop | Real Mac to iPhone, iPad and Mac. Check unsupported items, unavailable service, picker cancellation, failure and reported result against observed receipt. |
 | Advanced connectivity | Test each route independently, radio loss, conflicting identity evidence, duplicate observations, transition failure, cancellation during upgrade and absence of duplicate sends. |
 
+For Windows LAN acceptance, build `rquickshare-lan-diag` with `cargo build --locked --no-default-features --bin rquickshare-lan-diag` from `core_lib`. Run `--peer-discover` to enumerate current IPv4 routes, `--peer-send-files <IPv4:port> <paths>...` or `--peer-send-text <IPv4:port> <text>` against an explicitly selected route, and `--peer-receive <directory>` for one incoming session. Compare the verification code before granting consent. Verify actual receipt, bytes and terminal outcome on both endpoints. Keep interactive peer data local; do not attach it to public CI evidence. Native storage tests and count-only readiness probes do not establish physical acceptance.
+
+
 For every LAN pair send text and files both ways. Compare exact content, including an empty file and a multi-chunk file. Exercise decline, cancellation, timeout, network loss and explicit retry. Check private-network firewall denial on Windows and local-network denial on macOS. Verify no partial publication, no overwrite, no execution of links and no false success. Repeat the matrix from installed clients before claiming support.
 
 For independent AirDrop research, record supported hardware classes, required privileges, normal Wi-Fi coexistence, repeatable discovery and controlled peer exchanges. Stop at feasibility if safe consent, identity, bounded access or reliable transport cannot be demonstrated.

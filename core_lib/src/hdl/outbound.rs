@@ -1,7 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(any(not(windows), test))]
+use std::collections::HashSet;
+#[cfg(any(not(windows), test))]
 use std::ffi::OsStr;
 use std::fs::File;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
@@ -55,6 +57,7 @@ use crate::{location_nearby_connections, sharing_nearby};
 type HmacSha256 = Hmac<Sha256>;
 
 pub const MANAGED_EPHEMERAL_FILE_PREFIX: &str = "rquickshare-clipboard-";
+#[cfg(any(not(windows), test))]
 const MAX_OUTBOUND_FOLDER_DEPTH: usize = 64;
 
 #[derive(Debug)]
@@ -285,12 +288,14 @@ fn byte_payload_frames(payload_id: i64, body: &[u8]) -> Result<Vec<OfflineFrame>
     Ok(frames)
 }
 
+#[cfg(any(not(windows), test))]
 #[derive(Debug)]
 struct OutboundFileCandidate {
     path: PathBuf,
     parent_folder: Option<String>,
 }
 
+#[cfg(any(not(windows), test))]
 fn validate_outbound_path_component(component: &OsStr) -> Result<String, anyhow::Error> {
     let value = component
         .to_str()
@@ -308,6 +313,7 @@ fn validate_outbound_path_component(component: &OsStr) -> Result<String, anyhow:
     Ok(value.to_owned())
 }
 
+#[cfg(any(not(windows), test))]
 fn collect_directory_files(
     root: &Path,
     current: &Path,
@@ -376,6 +382,7 @@ fn collect_directory_files(
     Ok(())
 }
 
+#[cfg(any(not(windows), test))]
 fn collect_outbound_file_candidates(
     inputs: &[String],
 ) -> Result<Vec<OutboundFileCandidate>, anyhow::Error> {
@@ -434,6 +441,7 @@ fn collect_outbound_file_candidates(
     Ok(output)
 }
 
+#[cfg(any(not(windows), test))]
 fn prepare_outbound_files(files: &[String]) -> Result<PreparedOutboundFiles, anyhow::Error> {
     let candidates = collect_outbound_file_candidates(files)?;
     if candidates.is_empty() {
@@ -466,6 +474,53 @@ fn prepare_opened_outbound_files(
         Ok((file, PathBuf::from(name), parent))
     });
     prepare_open_file_metadata(opened)
+}
+
+#[cfg(windows)]
+fn prepare_windows_opened_files(
+    selection: &crate::WindowsOpenedSelection,
+) -> Result<PreparedOutboundFiles, anyhow::Error> {
+    use crate::platform::contracts::{SendSelectionContract, SendSourceFileContract};
+    let opened = selection.files().iter().map(|source| {
+        let (parent, name) = match source.relative_name().rsplit_once('/') {
+            Some((parent, name)) => (Some(parent.to_owned()), name),
+            None => (None, source.relative_name()),
+        };
+        let file = source.clone_handle()?;
+        if file.metadata()?.len() != source.size() {
+            return Err(anyhow!("Source size changed after acquisition"));
+        }
+        Ok((file, PathBuf::from(name), parent))
+    });
+    prepare_open_file_metadata(opened)
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn given_windows_held_source_when_preparing_transfer_uses_original_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("selected.txt");
+    std::fs::write(&source, b"original").unwrap();
+    let OutboundPayload::WindowsOpenedFiles(selection) =
+        OutboundPayload::windows_files(&[source.clone()]).unwrap()
+    else {
+        panic!("expected held selection");
+    };
+    std::fs::rename(&source, dir.path().join("moved.txt")).unwrap();
+    std::fs::write(&source, b"replacement").unwrap();
+    let prepared = prepare_windows_opened_files(&selection).unwrap();
+    assert_eq!(prepared.total_bytes, 8);
+    let file = prepared
+        .files
+        .values()
+        .next()
+        .unwrap()
+        .file
+        .as_ref()
+        .unwrap();
+    let mut bytes = [0; 8];
+    assert_eq!(crate::platform::read_at(file, &mut bytes, 0).unwrap(), 8);
+    assert_eq!(&bytes, b"original");
 }
 
 fn prepare_open_file_metadata(
@@ -519,7 +574,7 @@ fn prepare_open_file_metadata(
             }
         };
 
-        let file_size = i64::try_from(metadata.size())
+        let file_size = i64::try_from(metadata.len())
             .map_err(|_| anyhow!("File is too large to represent in the protocol: {file_path}"))?;
 
         let protocol_metadata = FileMetadata {
@@ -546,7 +601,7 @@ fn prepare_open_file_metadata(
         file_metadata.push(protocol_metadata);
 
         total_to_send = total_to_send
-            .checked_add(metadata.size())
+            .checked_add(metadata.len())
             .ok_or_else(|| anyhow!("Total outbound transfer size overflow"))?;
     }
 
@@ -568,6 +623,10 @@ pub enum OutboundPayload {
     #[serde(skip)]
     #[ts(skip)]
     OpenedFiles(std::sync::Arc<crate::file_source::OpenedSelection>),
+    #[cfg(windows)]
+    #[serde(skip)]
+    #[ts(skip)]
+    WindowsOpenedFiles(std::sync::Arc<crate::WindowsOpenedSelection>),
     /// The outer native source capability survives actual request teardown.
     #[cfg(target_os = "linux")]
     #[serde(skip)]
@@ -576,6 +635,15 @@ pub enum OutboundPayload {
 }
 
 impl OutboundPayload {
+    /// Acquire source authority before queue admission and network connection.
+    #[cfg(windows)]
+    pub fn windows_files(paths: &[PathBuf]) -> std::io::Result<Self> {
+        use crate::platform::windows_source::{WindowsOpenedSelection, WindowsSelectionLimits};
+        Ok(Self::WindowsOpenedFiles(std::sync::Arc::new(
+            WindowsOpenedSelection::acquire(paths, WindowsSelectionLimits::default())?,
+        )))
+    }
+
     fn text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
@@ -648,6 +716,21 @@ impl OutboundRequest {
                     .map(ManagedEphemeralFile::try_from_path)
                     .collect::<Result<Vec<_>, _>>()?;
                 (Some(files.clone()), None, cleanup_files)
+            }
+            #[cfg(windows)]
+            OutboundPayload::WindowsOpenedFiles(selection) => {
+                use crate::platform::contracts::{SendSelectionContract, SendSourceFileContract};
+                (
+                    Some(
+                        selection
+                            .files()
+                            .iter()
+                            .map(|file| file.relative_name().to_owned())
+                            .collect(),
+                    ),
+                    None,
+                    Vec::new(),
+                )
             }
             OutboundPayload::Text(text) => (None, Some(text.clone()), Vec::new()),
             #[cfg(target_os = "linux")]
@@ -1304,8 +1387,19 @@ impl OutboundRequest {
         }
 
         let prepared_files = match &self.payload {
+            #[cfg(not(windows))]
             OutboundPayload::Files(files) | OutboundPayload::EphemeralFiles(files) => {
                 Some(prepare_outbound_files(files)?)
+            }
+            #[cfg(windows)]
+            OutboundPayload::Files(_) | OutboundPayload::EphemeralFiles(_) => {
+                return Err(anyhow!(
+                    "Windows file transfers require held source authority"
+                ));
+            }
+            #[cfg(windows)]
+            OutboundPayload::WindowsOpenedFiles(selection) => {
+                Some(prepare_windows_opened_files(selection)?)
             }
             #[cfg(target_os = "linux")]
             OutboundPayload::NativeSource(source) => match source.as_ref() {
