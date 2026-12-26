@@ -54,6 +54,7 @@ pub mod sessions;
 pub mod settings;
 mod utils;
 pub mod visibility;
+pub mod windows_host;
 
 pub use hdl::{
     EndpointInfo, ManagedEphemeralFile, OutboundPayload, State, MANAGED_EPHEMERAL_FILE_PREFIX,
