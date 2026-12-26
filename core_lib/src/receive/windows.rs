@@ -14,7 +14,7 @@
 //! - Staging files are created inside the pinned parent handle with `DELETE` access,
 //!   exclusive sharing, and immediately armed with `FileDispositionInfo { DeleteFile: true }`
 //!   so cancellation, drop, or process crash removes unpublished partial files.
-//! - Atomic publication executes `SetFileInformationByHandle(FileRenameInfo)` with
+//! - Atomic publication executes `NtSetInformationFile(FileRenameInformation)` with
 //!   `RootDirectory` set to the pinned parent handle and `ReplaceIfExists = false`,
 //!   and only after rename succeeds disarms delete-on-close (`DeleteFile: false`)
 //!   before closing the handle so a published file is never deleted.
@@ -22,7 +22,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, ErrorKind};
-use std::mem::size_of;
+use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -32,22 +32,23 @@ use std::sync::Arc;
 use rand::RngCore;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    NtCreateFile, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
-    FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    FileRenameInformation, NtCreateFile, NtSetInformationFile, FILE_CREATE, FILE_DIRECTORY_FILE,
+    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION,
+    FILE_RENAME_INFORMATION_0, FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
-    HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE, UNICODE_STRING,
+    RtlNtStatusToDosError, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE,
+    UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FileDispositionInfo, FileRenameInfo, GetDriveTypeW, GetFileInformationByHandle,
-    GetFileType, GetFinalPathNameByHandleW, GetVolumeInformationByHandleW,
-    SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ADD_FILE,
-    FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
+    CreateFileW, FileDispositionInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileType,
+    GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, SetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TEMPORARY, FILE_DISPOSITION_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_RENAME_INFO, FILE_RENAME_INFO_0, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_DATA,
-    OPEN_EXISTING, SYNCHRONIZE, VOLUME_NAME_DOS,
+    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_DATA, OPEN_EXISTING, SYNCHRONIZE, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -546,18 +547,27 @@ fn rename_relative_no_overwrite(
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Filename length overflow"))?;
 
-    // Allocate a u64-aligned buffer large enough for FILE_RENAME_INFO + UTF-16 filename.
-    let total_bytes = size_of::<FILE_RENAME_INFO>()
+    // The Win32 wrapper SetFileInformationByHandle(FileRenameInfo) converts a relative
+    // FileName into an absolute NT path while keeping a non-null RootDirectory, which the
+    // kernel rejects with STATUS_INVALID_PARAMETER (ERROR_INVALID_PARAMETER). Call
+    // NtSetInformationFile(FileRenameInformation) directly so the relative leaf name is
+    // resolved against the pinned parent handle.
+    //
+    // Size the buffer from the offset of the flexible FileName field plus the name bytes.
+    let header_bytes = offset_of!(FILE_RENAME_INFORMATION, FileName);
+    let total_bytes = header_bytes
         .checked_add(name_bytes as usize)
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Rename buffer overflow"))?;
     let words = total_bytes.div_ceil(size_of::<u64>());
     let mut buffer = vec![0u64; words];
 
-    // SAFETY: `buffer` is u64-aligned (satisfying `FILE_RENAME_INFO` alignment) and
-    // sized to hold the header plus all `leaf_utf16` UTF-16 code units.
-    unsafe {
-        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-        (*info).Anonymous = FILE_RENAME_INFO_0 {
+    // SAFETY: `buffer` is u64-aligned (satisfying `FILE_RENAME_INFORMATION` alignment) and
+    // sized to hold the header plus all `leaf_utf16` UTF-16 code units; `file_handle` is the
+    // open staging handle with `DELETE` access and `parent_handle` is the pinned parent
+    // directory handle, both owned by the caller for the duration of the call.
+    let status = unsafe {
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+        (*info).Anonymous = FILE_RENAME_INFORMATION_0 {
             ReplaceIfExists: false,
         };
         (*info).RootDirectory = parent_handle;
@@ -565,15 +575,19 @@ fn rename_relative_no_overwrite(
         let dst = core::ptr::addr_of_mut!((*info).FileName).cast::<u16>();
         core::ptr::copy_nonoverlapping(leaf_utf16.as_ptr(), dst, leaf_utf16.len());
 
-        let ok = SetFileInformationByHandle(
+        let mut io_status = IO_STATUS_BLOCK::default();
+        NtSetInformationFile(
             file_handle,
-            FileRenameInfo,
+            &mut io_status,
             buffer.as_ptr().cast(),
             total_bytes as u32,
-        );
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        // Preserve Win32 error codes (for example ERROR_ALREADY_EXISTS on collision).
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(io::Error::from_raw_os_error(code as i32));
     }
     Ok(())
 }
