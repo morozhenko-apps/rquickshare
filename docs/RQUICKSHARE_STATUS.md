@@ -92,22 +92,15 @@ The `mdns` crate `3.0.0` was last updated on crates.io on 2021-01-29 and is not 
 - Dual-stack boundary: advertisement is IPv4-only via `enable_addr_auto(AddrType::V4)` in `core_lib/src/hdl/mdns.rs`; discovery candidates use `get_addresses_v4()` and `Vec<Ipv4Addr>` in `core_lib/src/hdl/mdns_discovery.rs`; the transport listener binds `0.0.0.0` in `core_lib/src/lib.rs`. Changing this is a separate behavior decision.
 - Shared Cargo workspace: the repository has no root `Cargo.toml`. The architecture keeps one repository and says to extract crates only when a second implementation needs that separation. No workspace change is proposed here.
 
-#### Recommendation and decision criteria
+#### Migration decision, RFC 1035 TXT defect, and audit (`mdns-sd = "=0.23.1"`)
 
-Keep the current fork. Do not change `Cargo.toml` or `Cargo.lock` from this evaluation.
+Approved migration (Option A): `core_lib/Cargo.toml` replaces the `Martichou/mdns-sd` `unsolicited` git fork with the published crates.io crate `mdns-sd = "=0.23.1"` (no fork or local patches), preserving strict IPv4-only operation, `identity::MAX_NAME_BYTES = 237`, saved settings, BLE/GATT behavior, UI, and repository layout (no Cargo workspace).
 
-Upstream `mdns-sd 0.23.1` is the maintained published candidate if a later migration is approved, but only after all of the following hold:
-
-1. Forced re-announcement equivalent to `register_resend` is available, either by a verified `register` re-announce or by a small independently implemented public resend, without changing visibility or registration identity.
-2. IPv4-only automatic addresses remain the Linux default unless dual-stack is separately approved.
-3. Linux parity tests pass, and locked library builds succeed for Linux x64, Windows x64 and macOS ARM64.
-4. Android Quick Share interoperability is confirmed on a real peer. This Linux host did not run that check.
-5. Windows runtime does not require installing Apple Bonjour, and non-admin execution is checked on Windows.
-6. The replacement stays license-compatible with `GPL-3.0-only` and uses a reproducible lockfile. Prefer a published crate over a git branch.
-
-Platform DNS-SD is not recommended for this stage: `zeroconf` documents a Windows Bonjour installation requirement, and neither wrapper was shown to provide the forced re-announcement path rquickshare uses.
-
-Verified here: fork commit delta, `core_lib` API usage, upstream `0.23.1` public API and README platform claims, crate licenses, and documented Windows DNS-SD prerequisites. Unverified: runtime mDNS on Windows and macOS, real Android Quick Share interoperability, and whether upstream `register` reproduces `register_resend`.
+- **Legacy RFC 1035 TXT defect**: The old `mdns-sd 0.10.4` fork did not enforce the RFC 1035 §3.3.14 / RFC 6763 §6.1 255-byte limit per DNS TXT `<character-string>`, allowing `gen_mdns_endpoint_info` (previously capping raw names at 255 bytes -> 366-byte `n=...` TXT strings) to construct malformed >255-byte TXT properties. `mdns-sd 0.23.1` enforces the 255-byte limit strictly. `core_lib` now derives a named transport-layer mDNS limit (`MDNS_MAX_NAME_BYTES = 171`, derived from 255-byte TXT, 2-byte `n=`, Base64 4/3 expansion, and 18-byte header) and truncates only during mDNS serialization on a valid UTF-8 boundary, leaving `identity::MAX_NAME_BYTES = 237`, saved settings, endpoint IDs, and BLE/GATT unchanged.
+- **Re-announcement equivalence**: Inspection of `mdns-sd 0.23.1` (`ServiceDaemon::register_service`, `send_unsolicited_response`, `DnsRegistry::is_probing_done`) confirms that calling `daemon.register(service_info)` for an already-active service refreshes IPv4 auto-addresses, passes probing immediately when SRV/TXT/A match active records, emits an unsolicited multicast response, and schedules the RFC 6762 §8.3 1-second repeat.
+- **IPv4-only enforcement**: Both `MDnsServer` and `MDnsDiscovery` call `daemon.disable_interface(IfKind::IPv6)`; `MDnsServer` sets `service_info.set_interfaces(vec![IfKind::IPv4])` with `enable_addr_auto()`; `MDnsDiscovery` reads `ResolvedService::get_addresses_v4()`.
+- **Transitive dependencies, licenses, and advisories**: `mdns-sd 0.23.1` (`Apache-2.0 OR MIT`) adds `socket-pktinfo 0.4.3` (`MIT`), updates `fastrand 2.3.0 -> 2.5.0` (`Apache-2.0 OR MIT`) and `flume 0.11.1 -> 0.12.0` (`Apache-2.0/MIT`), and removes 13 legacy/duplicate crates (`mdns-sd 0.10.4` git fork, `if-addrs 0.10.2`, `socket2 0.4.10`, `polling 2.8.0`, `bitflags 1.3.2`, `concurrent-queue 2.5.0`, `windows-sys 0.48.0`, `windows-targets 0.48.5`, and 7 `windows_* 0.48.5` targets). All licenses are compatible with `GPL-3.0-only`. Checked against RustSec (`rustsec.org/packages/*.html`): zero advisories apply to `mdns-sd 0.23.1`, `socket-pktinfo`, `fastrand`, `flume`, `if-addrs`, `socket2 0.6.x`, or `mio 1.2.x`.
+- **Verified vs. unverified boundaries**: Verified on Linux x64: source-level equivalence of `register` re-announcement, RFC 1035 TXT boundary truncation and Unicode/route-separation/saved-settings regressions, Linux core regression suites, and `--locked` cross-compilation for Linux x64, Windows x64, and macOS ARM64 (default and `--no-default-features`). Unverified: real Android Quick Share peer interoperability and native Windows/macOS mDNS runtime execution; cross-compilation does not establish Windows/macOS runtime acceptance or Android interoperability.
 
 
 ## Validation state
