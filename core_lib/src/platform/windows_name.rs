@@ -143,3 +143,26 @@ fn is_reserved_device_name(component: &str) -> bool {
         .iter()
         .any(|reserved| stem.eq_ignore_ascii_case(reserved))
 }
+
+/// Returns the ASCII drive letter of a local DOS drive path.
+///
+/// Accepts the extended local form returned by GetFinalPathNameByHandleW with
+/// VOLUME_NAME_DOS (\\?\X:\...) and the plain form (X:\...). UNC paths
+/// (\\?\UNC\server\share\..., \\server\share\...), the device
+/// namespace (\\.\...), volume-GUID paths and any other form return None so
+/// callers reject them fail-closed.
+pub(crate) fn local_dos_drive_letter(final_path: &str) -> Option<u8> {
+    let bytes = final_path.as_bytes();
+    let rest = if bytes.starts_with(br"\\?\") {
+        &bytes[4..]
+    } else if bytes.starts_with(br"\\") {
+        return None;
+    } else {
+        bytes
+    };
+    if rest.len() >= 3 && rest[0].is_ascii_alphabetic() && rest[1] == b':' && rest[2] == b'\\' {
+        Some(rest[0])
+    } else {
+        None
+    }
+}

@@ -363,25 +363,21 @@ fn verify_local_ntfs(handle: &OwnedHandle) -> io::Result<()> {
     }
     let used = (path_len as usize).min(final_path.len());
     let final_str = String::from_utf16_lossy(&final_path[..used]);
-    if final_str.starts_with(r"\\?\UNC\") || final_str.starts_with(r"\\") {
+    let Some(drive_letter) = crate::platform::windows_name::local_dos_drive_letter(&final_str)
+    else {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
-            "Network shares are not supported for safe receive storage",
+            "Network shares and non-DOS paths are not supported for safe receive storage",
         ));
-    }
-    if let Some(drive_prefix) = final_str.strip_prefix(r"\\?\") {
-        let bytes = drive_prefix.as_bytes();
-        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            let root_wide = [bytes[0] as u16, b':' as u16, b'\\' as u16, 0u16];
-            // SAFETY: `root_wide` is a NUL-terminated UTF-16 drive root string.
-            let drive_type = unsafe { GetDriveTypeW(root_wide.as_ptr()) };
-            if drive_type == DRIVE_REMOTE {
-                return Err(io::Error::new(
-                    ErrorKind::Unsupported,
-                    "Remote drives are not supported for safe receive storage",
-                ));
-            }
-        }
+    };
+    let root_wide = [drive_letter as u16, b':' as u16, b'\\' as u16, 0u16];
+    // SAFETY: `root_wide` is a NUL-terminated UTF-16 drive root string.
+    let drive_type = unsafe { GetDriveTypeW(root_wide.as_ptr()) };
+    if drive_type == DRIVE_REMOTE {
+        return Err(io::Error::new(
+            ErrorKind::Unsupported,
+            "Remote drives are not supported for safe receive storage",
+        ));
     }
 
     Ok(())

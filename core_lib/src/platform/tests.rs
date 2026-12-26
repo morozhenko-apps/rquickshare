@@ -662,3 +662,41 @@ fn given_current_target_capabilities_when_queried_then_safe_storage_matches_plat
         );
     }
 }
+
+#[test]
+fn given_local_dos_drive_paths_when_classified_then_drive_letter_is_returned() {
+    // Arrange
+    use super::windows_name::local_dos_drive_letter;
+    let cases = [
+        ("\\\\?\\C:\\Temp", b'C'),
+        ("C:\\Temp", b'C'),
+        ("\\\\?\\d:\\data\\", b'd'),
+    ];
+
+    // Act / Assert
+    for (path, letter) in cases {
+        assert_eq!(local_dos_drive_letter(path), Some(letter), "{path:?}");
+    }
+}
+
+#[test]
+fn given_unc_device_volume_guid_or_malformed_paths_when_classified_then_rejected() {
+    // Arrange
+    use super::windows_name::local_dos_drive_letter;
+    let cases = [
+        "\\\\?\\UNC\\server\\share",
+        "\\\\server\\share",
+        "\\\\.\\C:",
+        "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\Temp",
+        "\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1",
+        "C:",
+        "C:Temp",
+        "",
+        "\\Temp",
+    ];
+
+    // Act / Assert
+    for path in cases {
+        assert_eq!(local_dos_drive_letter(path), None, "{path:?}");
+    }
+}
