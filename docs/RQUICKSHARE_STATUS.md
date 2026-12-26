@@ -116,6 +116,17 @@ Every platform slice is classified strictly into four separate levels (never con
 
 Stage 3 Windows NTFS runtime and physical Android peer acceptance gates remain **OPEN**; preparatory Stage 4A host/IPC work does not close Stage 3.
 
+#### Native Windows MSVC CI gate (Slice 4A-2)
+
+The native Windows MSVC CI gate is defined in [Operations](RQUICKSHARE_OPERATIONS.md#native-windows-msvc-ci-gate-stage-3--stage-4a) and implemented by `.github/workflows/windows-host-ci.yml` (`windows-latest`, `x86_64-pc-windows-msvc`, `--locked`).
+
+| Scope | Raised to `RUNTIME VERIFIED` only by a passing native Windows MSVC run |
+| --- | --- |
+| Stage 3 | NTFS safe-receive and junction/reparse unit tests (`receive::windows::tests`), outgoing held-source tests (`platform::windows_source::tests`), Windows filename validation tests (`given_windows_`), `diagnostics::` tests, and `rquickshare-lan-diag.exe --json --check-lan`. |
+| Stage 4A | `windows_host::` tests in default and LAN-only modes (IPC framing, negotiation, correlation, bounded queues, lifecycle, named-pipe DACL/SID/session/single-instance checks) and `rquickshare-win-host.exe --smoke-self-check`. |
+
+Until a native run passes, these items stay at `BUILD VERIFIED` (Windows GNU cross-compilation and Linux host tests). `ACCEPTED` remains **OPEN** for physical Android LAN peer interoperability, C# `System.Text.Json` client interoperability, the WinUI 3 shell and a signed installer. Stage 3 acceptance is not closed by the Stage 4A gate.
+
 ## Validation state
 
 Stages 1–10 have no acceptance evidence for this rollout. The shared library typechecks with default and LAN-only features for Linux x64, Windows x64 and macOS ARM64; internal Stage 2 capability, outgoing/incoming held-authority storage, settings and service-owner contracts are wired into the existing Linux runtime, received-file and settings adapters with Linux parity unit tests; and Stage 3 adds the Windows `NtCreateFile`/`RootDirectory` local-NTFS safe receive and outgoing held-source storage backends, portable Windows filename validation and the `rquickshare-lan-diag` diagnostic binary. Verified on Linux x64: Linux unit/integration regressions, portable Windows filename validation, diagnostic report output (capabilities, receive-root pinning, held send-source acquisition, and count-only LAN readiness), and `x86_64-pc-windows-gnu` locked cross-compilation of the library, `rquickshare-lan-diag` binary and full unit-test target (including non-admin NTFS junction, TOCTOU, concurrent publication, cancellation cleanup and overwrite-rejection tests) in both default and LAN-only modes. Unverified: native Windows NTFS runtime execution of the Windows backend tests, physical Windows LAN peer exchange, non-NTFS volumes, and SMB/UNC shares; cross-compilation does not establish Windows runtime correctness or a support-matrix change. Linux defaults are unchanged. No new platform or protocol is supported by this plan. Track the current gate and remaining risks here when evidence changes. Broader Mode B coverage and upstream maintenance limitations remain open. Prior 1.0.1 stable checks and owner-reported installed smoke acceptance do not establish later release readiness. Keep the residual coverage audit separate from release acceptance. See [Testing](RQUICKSHARE_TESTING.md) and the [Release Contract](RELEASE_CONTRACT.md).
