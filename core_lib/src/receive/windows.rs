@@ -16,8 +16,8 @@
 //!   so cancellation, drop, or process crash removes unpublished partial files.
 //! - Atomic publication executes `NtSetInformationFile(FileRenameInformation)` with
 //!   `RootDirectory` set to the pinned parent handle and `ReplaceIfExists = false`,
-//!   and only after rename succeeds disarms delete-on-close (`DeleteFile: false`)
-//!   before closing the handle so a published file is never deleted.
+//!   after clearing delete-on-close (`DeleteFile: false`) immediately before the rename,
+//!   and re-arms delete-on-close if the rename fails so unpublished staging is still removed.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -221,15 +221,22 @@ impl WindowsPublication {
         file.sync_data()?;
         verify_non_reparse_directory(&self.parent)?;
 
-        rename_relative_no_overwrite(
+        // MS-FSA rejects FileRenameInformation with STATUS_ACCESS_DENIED while the
+        // link is marked deleted, so clear delete-on-close immediately before the
+        // handle-relative rename. A successful rename then leaves the published file
+        // intact when the handle is closed.
+        set_delete_on_close(file.as_raw_handle(), false)?;
+
+        if let Err(rename_err) = rename_relative_no_overwrite(
             file.as_raw_handle(),
             self.parent.as_raw_handle(),
             &self.leaf_utf16,
-        )?;
-
-        // Only after atomic rename succeeds do we disarm delete-on-close so closing
-        // the handle preserves the published file permanently.
-        set_delete_on_close(file.as_raw_handle(), false)?;
+        ) {
+            // Re-arm delete-on-close so drop or cancellation still removes the
+            // unpublished staging file, then report the original rename error.
+            let _ = set_delete_on_close(file.as_raw_handle(), true);
+            return Err(rename_err);
+        }
         Ok(())
     }
 
