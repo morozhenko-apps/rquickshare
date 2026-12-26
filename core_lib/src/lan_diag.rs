@@ -1,37 +1,27 @@
 //! Permanent dev/QA LAN diagnostic host calling production `core_lib` directly.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use rqs_lib::diagnostics::{build_diagnostic_report, format_human_report};
+use rqs_lib::diagnostics::{
+    build_diagnostic_report_with_request, cli_usage, format_human_report, parse_cli_args,
+    report_checks_passed, CliAction,
+};
 
 fn main() -> ExitCode {
-    let mut json = false;
-    let mut check_dir: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
-
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--json" => json = true,
-            "--check-receive-dir" => match args.next() {
-                Some(path) => check_dir = Some(PathBuf::from(path)),
-                None => {
-                    eprintln!("--check-receive-dir requires a directory path");
-                    return ExitCode::from(2);
-                }
-            },
-            "--help" | "-h" => {
-                println!("Usage: rquickshare-lan-diag [--json] [--check-receive-dir <path>]");
-                return ExitCode::SUCCESS;
-            }
-            other => {
-                eprintln!("Unknown argument: {other}");
-                return ExitCode::from(2);
-            }
+    let (json, request) = match parse_cli_args(std::env::args().skip(1)) {
+        Ok(CliAction::Help) => {
+            println!("{}", cli_usage());
+            return ExitCode::SUCCESS;
         }
-    }
+        Ok(CliAction::Run { json, request }) => (json, request),
+        Err(err) => {
+            eprintln!("{err}");
+            eprintln!("{}", cli_usage());
+            return ExitCode::from(2);
+        }
+    };
 
-    let report = build_diagnostic_report(check_dir.as_deref());
+    let report = build_diagnostic_report_with_request(&request);
     if json {
         match serde_json::to_string_pretty(&report) {
             Ok(rendered) => println!("{rendered}"),
@@ -44,10 +34,9 @@ fn main() -> ExitCode {
         print!("{}", format_human_report(&report));
     }
 
-    if let Some(check) = &report.receive_dir_check {
-        if !check.pinned || !check.safe_publication_supported {
-            return ExitCode::FAILURE;
-        }
+    if report_checks_passed(&report) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
-    ExitCode::SUCCESS
 }
