@@ -11,14 +11,9 @@
 //!   time via `NtCreateFile` relative to the held `RootDirectory` handle with
 //!   `FILE_OPEN_REPARSE_POINT`, rejecting `FILE_ATTRIBUTE_REPARSE_POINT` at every
 //!   step to eliminate TOCTOU and intermediate symlink/junction traversal.
-//! - Staging files are created inside the pinned parent handle with `DELETE` access,
-//!   exclusive sharing, and immediately armed with `FileDispositionInfo { DeleteFile: true }`
-//!   so cancellation or drop removes unpublished partial files while the disposition is armed.
-//! - Atomic publication executes `NtSetInformationFile(FileRenameInformation)` with
-//!   `RootDirectory` set to the pinned parent handle and `ReplaceIfExists = false`,
-//!   after clearing delete-on-close (`DeleteFile: false`) immediately before the rename,
-//!   and re-arms delete-on-close if the rename fails. Abrupt termination during
-//!   the publication transition may leave an unpublished staging file.
+//! - Create-time FILE_DELETE_ON_CLOSE protects the staging link from creation.
+//!   Publication creates a second link to the same file with no overwrite, relative
+//!   to the pinned parent. Closing the handle removes only its original staging link.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -33,23 +28,24 @@ use std::sync::Arc;
 use rand::RngCore;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    FileRenameInformation, NtCreateFile, NtSetInformationFile, FILE_CREATE, FILE_DIRECTORY_FILE,
-    FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_RENAME_INFORMATION,
-    FILE_RENAME_INFORMATION_0, FILE_SYNCHRONOUS_IO_NONALERT,
+    FileLinkInformation, NtCreateFile, NtSetInformationFile, FILE_CREATE, FILE_DELETE_ON_CLOSE,
+    FILE_DIRECTORY_FILE, FILE_LINK_INFORMATION, FILE_LINK_INFORMATION_0, FILE_NON_DIRECTORY_FILE,
+    FILE_OPEN, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
     RtlNtStatusToDosError, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE,
     UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FileDispositionInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileType,
+    CreateFileW, FileBasicInfo, GetDriveTypeW, GetFileInformationByHandle, GetFileType,
     GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, SetFileInformationByHandle,
     BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY,
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TEMPORARY, FILE_DISPOSITION_INFO,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TEMPORARY, FILE_BASIC_INFO,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
     FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_DATA, OPEN_EXISTING, SYNCHRONIZE, VOLUME_NAME_DOS,
+    FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, OPEN_EXISTING,
+    SYNCHRONIZE, VOLUME_NAME_DOS,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -70,6 +66,7 @@ pub(crate) struct WindowsRoot {
 pub(crate) struct WindowsPublication {
     parent: OwnedHandle,
     leaf_utf16: Vec<u16>,
+    identity: (u32, u32, u32),
 }
 
 impl WindowsRoot {
@@ -182,30 +179,45 @@ impl WindowsRoot {
         verify_non_reparse_directory(&parent)?;
 
         let staging_name = generate_staging_name();
+        if staging_name.eq_ignore_ascii_case(leaf) {
+            return Err(io::Error::new(
+                ErrorKind::AlreadyExists,
+                "Staging and target names coincide",
+            ));
+        }
         validate_windows_component(&staging_name)
             .map_err(|err| io::Error::new(ErrorKind::InvalidInput, err.to_string()))?;
 
-        // Exclusive sharing (0) prevents external readers/writers from observing or
-        // mutating unpublished staging bytes while keeping DELETE on our own handle
-        // for FileDispositionInfo and FileRenameInfo.
+        // Create-time deletion remains armed for the original link throughout publication.
         let staged_handle = nt_create_relative(
             parent.as_raw_handle(),
             &staging_name,
-            DELETE | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            DELETE | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY,
             0,
             FILE_CREATE,
-            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            FILE_NON_DIRECTORY_FILE
+                | FILE_OPEN_REPARSE_POINT
+                | FILE_SYNCHRONOUS_IO_NONALERT
+                | FILE_DELETE_ON_CLOSE,
         )?;
-
-        // Arm delete-on-close immediately so crash, cancellation, or drop cleans up
-        // the unpublished staging file automatically.
-        set_delete_on_close(staged_handle.as_raw_handle(), true)?;
+        let info = get_file_info(&staged_handle)?;
+        if info.nNumberOfLinks != 1 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Staging file is not singly linked",
+            ));
+        }
+        let identity = file_identity(&info);
 
         let leaf_utf16: Vec<u16> = OsStr::new(leaf).encode_wide().collect();
         Ok((
             File::from(staged_handle),
-            WindowsPublication { parent, leaf_utf16 },
+            WindowsPublication {
+                parent,
+                leaf_utf16,
+                identity,
+            },
         ))
     }
 }
@@ -219,25 +231,25 @@ impl WindowsPublication {
                 "Staged file size mismatch before publication",
             ));
         }
-        file.sync_data()?;
+        let info = get_file_info_raw(file.as_raw_handle())?;
+        if file_identity(&info) != self.identity
+            || info.nNumberOfLinks != 1
+            || info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
+                != 0
+        {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                "Staging authority mismatch",
+            ));
+        }
+        ordinary_file_attributes(file.as_raw_handle())?;
+        file.sync_all()?;
         verify_non_reparse_directory(&self.parent)?;
-
-        // MS-FSA rejects FileRenameInformation with STATUS_ACCESS_DENIED while the
-        // link is marked deleted, so clear delete-on-close immediately before the
-        // handle-relative rename. A successful rename then leaves the published file
-        // intact when the handle is closed.
-        set_delete_on_close(file.as_raw_handle(), false)?;
-
-        if let Err(rename_err) = rename_relative_no_overwrite(
+        link_relative_no_overwrite(
             file.as_raw_handle(),
             self.parent.as_raw_handle(),
             &self.leaf_utf16,
-        ) {
-            // Re-arm delete-on-close so drop or cancellation still removes the
-            // unpublished staging file, then report the original rename error.
-            let _ = set_delete_on_close(file.as_raw_handle(), true);
-            return Err(rename_err);
-        }
+        )?;
         Ok(())
     }
 
@@ -286,10 +298,22 @@ fn encode_wide_null(value: &OsStr) -> io::Result<Vec<u16>> {
 }
 
 fn get_file_info(handle: &OwnedHandle) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
+    get_file_info_raw(handle.as_raw_handle())
+}
+
+fn file_identity(info: &BY_HANDLE_FILE_INFORMATION) -> (u32, u32, u32) {
+    (
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    )
+}
+
+fn get_file_info_raw(handle: HANDLE) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { core::mem::zeroed() };
     // SAFETY: `handle` is a valid owned handle and `info` is a valid writable
     // `BY_HANDLE_FILE_INFORMATION` struct.
-    let ok = unsafe { GetFileInformationByHandle(handle.as_raw_handle(), &mut info) };
+    let ok = unsafe { GetFileInformationByHandle(handle, &mut info) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -524,18 +548,18 @@ fn nt_create_relative(
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
 
-fn set_delete_on_close(handle: HANDLE, delete_file: bool) -> io::Result<()> {
-    let info = FILE_DISPOSITION_INFO {
-        DeleteFile: delete_file,
+fn ordinary_file_attributes(handle: HANDLE) -> io::Result<()> {
+    let info = FILE_BASIC_INFO {
+        FileAttributes: FILE_ATTRIBUTE_NORMAL,
+        ..Default::default()
     };
-    // SAFETY: `handle` is a valid open file handle with `DELETE` access and `info`
-    // is a properly aligned `FILE_DISPOSITION_INFO` value.
+    // SAFETY: the held file handle has FILE_WRITE_ATTRIBUTES and info is an aligned struct.
     let ok = unsafe {
         SetFileInformationByHandle(
             handle,
-            FileDispositionInfo,
-            (&info as *const FILE_DISPOSITION_INFO).cast(),
-            size_of::<FILE_DISPOSITION_INFO>() as u32,
+            FileBasicInfo,
+            (&info as *const FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
         )
     };
     if ok == 0 {
@@ -544,7 +568,7 @@ fn set_delete_on_close(handle: HANDLE, delete_file: bool) -> io::Result<()> {
     Ok(())
 }
 
-fn rename_relative_no_overwrite(
+fn link_relative_no_overwrite(
     file_handle: HANDLE,
     parent_handle: HANDLE,
     leaf_utf16: &[u16],
@@ -555,29 +579,23 @@ fn rename_relative_no_overwrite(
         .and_then(|v| u32::try_from(v).ok())
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Filename length overflow"))?;
 
-    // The Win32 wrapper SetFileInformationByHandle(FileRenameInfo) converts a relative
-    // FileName into an absolute NT path while keeping a non-null RootDirectory, which the
-    // kernel rejects with STATUS_INVALID_PARAMETER (ERROR_INVALID_PARAMETER). Call
-    // NtSetInformationFile(FileRenameInformation) directly so the relative leaf name is
-    // resolved against the pinned parent handle.
-    //
-    // Size the buffer from the offset of the flexible FileName field plus the name bytes.
-    let header_bytes = offset_of!(FILE_RENAME_INFORMATION, FileName);
+    // Use the native link call to keep the target leaf relative to the held parent.
+    // The variable-length UTF-16 name is contained in the aligned buffer.
+    let header_bytes = offset_of!(FILE_LINK_INFORMATION, FileName);
     let total_bytes = header_bytes
         .checked_add(name_bytes as usize)
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Rename buffer overflow"))?;
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Link buffer overflow"))?
+        .max(size_of::<FILE_LINK_INFORMATION>());
     let words = total_bytes.div_ceil(size_of::<u64>());
     let mut buffer = vec![0u64; words];
 
-    // SAFETY: `buffer` is u64-aligned (satisfying `FILE_RENAME_INFORMATION` alignment) and
+    // SAFETY: `buffer` is u64-aligned (satisfying `FILE_LINK_INFORMATION` alignment) and
     // sized to hold the header plus all `leaf_utf16` UTF-16 code units; `file_handle` is the
     // open staging handle with `DELETE` access and `parent_handle` is the pinned parent
     // directory handle, both owned by the caller for the duration of the call.
     let status = unsafe {
-        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
-        (*info).Anonymous = FILE_RENAME_INFORMATION_0 {
-            ReplaceIfExists: false,
-        };
+        let info = buffer.as_mut_ptr().cast::<FILE_LINK_INFORMATION>();
+        (*info).Anonymous = FILE_LINK_INFORMATION_0 { Flags: 0 };
         (*info).RootDirectory = parent_handle;
         (*info).FileNameLength = name_bytes;
         let dst = core::ptr::addr_of_mut!((*info).FileName).cast::<u16>();
@@ -589,7 +607,7 @@ fn rename_relative_no_overwrite(
             &mut io_status,
             buffer.as_ptr().cast(),
             total_bytes as u32,
-            FileRenameInformation,
+            FileLinkInformation,
         )
     };
     if status < 0 {
@@ -617,6 +635,94 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     use super::*;
+
+    #[test]
+    fn unrelated_staged_file_cannot_authorize_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = WindowsRoot::pin(dir.path()).unwrap();
+        let (mut original, publication) = root.stage_file(&root.display().join("first")).unwrap();
+        let (mut other, _) = root.stage_file(&root.display().join("second")).unwrap();
+        original.write_all(b"first").unwrap();
+        other.write_all(b"other").unwrap();
+        assert_eq!(
+            publication.publish(&other, 5).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        drop(original);
+        drop(other);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn case_folded_target_collision_preserves_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = WindowsRoot::pin(dir.path()).unwrap();
+        std::fs::write(dir.path().join("Existing.txt"), b"original").unwrap();
+        let (mut file, publication) = root
+            .stage_file(&root.display().join("existing.txt"))
+            .unwrap();
+        file.write_all(b"replacement").unwrap();
+        assert!(publication.publish(&file, 11).is_err());
+        drop(file);
+        assert_eq!(
+            std::fs::read(dir.path().join("Existing.txt")).unwrap(),
+            b"original"
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn process_exit_preserves_only_completed_publication() {
+        const ROOT: &str = "RQS_NTFS_EXIT_TEST_ROOT";
+        const MODE: &str = "RQS_NTFS_EXIT_TEST_MODE";
+        if let (Some(root), Some(mode)) = (std::env::var_os(ROOT), std::env::var_os(MODE)) {
+            let root = WindowsRoot::pin(Path::new(&root)).unwrap();
+            let (mut file, publication) = root
+                .stage_file(&root.display().join("received.txt"))
+                .unwrap();
+            file.write_all(b"synthetic data").unwrap();
+            if mode == "published" {
+                publication.publish(&file, 14).unwrap();
+                let info = get_file_info_raw(file.as_raw_handle()).unwrap();
+                assert_eq!(file_identity(&info), publication.identity);
+                assert_eq!(info.nNumberOfLinks, 2);
+            } else {
+                assert_eq!(mode, "staged");
+            }
+            // Bypass Rust destructors: the OS itself must close the original staging link.
+            std::process::exit(42);
+        }
+        for mode in ["staged", "published"] {
+            let dir = tempfile::tempdir().unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "receive::windows::tests::process_exit_preserves_only_completed_publication",
+                ])
+                .env(ROOT, dir.path())
+                .env(MODE, mode)
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(42));
+            let published = dir.path().join("received.txt");
+            let entries = std::fs::read_dir(dir.path()).unwrap().count();
+            if mode == "published" {
+                assert_eq!(entries, 1);
+                assert_eq!(std::fs::read(&published).unwrap(), b"synthetic data");
+                let root = WindowsRoot::pin(dir.path()).unwrap();
+                let file = root.open_received("received.txt").unwrap();
+                let info = get_file_info_raw(file.as_raw_handle()).unwrap();
+                assert_eq!(info.nNumberOfLinks, 1);
+                assert_eq!(
+                    info.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY),
+                    0
+                );
+            } else {
+                assert_eq!(entries, 0);
+                assert!(!published.exists());
+            }
+        }
+    }
 
     #[test]
     fn given_windows_ntfs_root_when_staged_and_published_then_file_persists_without_staging_leftovers(
