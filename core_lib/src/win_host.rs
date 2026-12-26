@@ -5,8 +5,8 @@ use std::process::ExitCode;
 #[cfg(windows)]
 fn main() -> ExitCode {
     use rqs_lib::windows_host::pipe::{
-        build_per_user_sddl, current_user_identity, default_mutex_name, default_pipe_name,
-        serve_named_pipe_sync, SecurityDescriptorGuard, SingleInstanceGuard,
+        build_per_user_sddl, current_user_identity, default_mutex_name, serve_named_pipe_sync,
+        SecurityDescriptorGuard, SingleInstanceGuard,
     };
     use rqs_lib::windows_host::session::HostController;
     use std::sync::{Arc, Mutex};
@@ -67,8 +67,7 @@ fn main() -> ExitCode {
             eprintln!("Single-instance check failed: {err}");
             return ExitCode::FAILURE;
         }
-        let pipe_name = pipe_override.unwrap_or_else(|| default_pipe_name(&identity.sid_string));
-        println!("rquickshare-win-host smoke-self-check ok pipe={pipe_name}");
+        println!("rquickshare-win-host smoke-self-check ok");
         return ExitCode::SUCCESS;
     }
 

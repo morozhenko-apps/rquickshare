@@ -7,8 +7,20 @@ use rqs_lib::diagnostics::{
     report_checks_passed, CliAction,
 };
 
-fn main() -> ExitCode {
-    let (json, request) = match parse_cli_args(std::env::args().skip(1)) {
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(any(windows, target_os = "linux"))]
+    if args.first().is_some_and(|arg| arg.starts_with("--peer-")) {
+        return match rqs_lib::diagnostics::run_peer_session(&args).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                eprintln!("Peer operation failed or cancelled.");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let (json, request) = match parse_cli_args(args) {
         Ok(CliAction::Help) => {
             println!("{}", cli_usage());
             return ExitCode::SUCCESS;

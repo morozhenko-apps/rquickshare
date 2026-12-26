@@ -60,6 +60,9 @@ pub use hdl::{
     EndpointInfo, ManagedEphemeralFile, OutboundPayload, State, MANAGED_EPHEMERAL_FILE_PREFIX,
 };
 pub use manager::SendInfo;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use platform::windows_source::WindowsOpenedSelection;
 pub use utils::{system_hostname, DeviceType};
 pub use visibility::{Visibility, VisibilityError, VisibilityReader};
 

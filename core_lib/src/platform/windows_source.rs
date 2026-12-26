@@ -88,6 +88,12 @@ pub(crate) struct WindowsOpenedFile {
     size: u64,
 }
 
+impl WindowsOpenedFile {
+    pub(crate) fn clone_handle(&self) -> io::Result<File> {
+        self.file.try_clone()
+    }
+}
+
 impl fmt::Debug for WindowsOpenedFile {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -115,7 +121,7 @@ impl SendSourceFileContract for WindowsOpenedFile {
     }
 }
 
-pub(crate) struct WindowsOpenedSelection {
+pub struct WindowsOpenedSelection {
     files: Vec<WindowsOpenedFile>,
     total_bytes: u64,
 }

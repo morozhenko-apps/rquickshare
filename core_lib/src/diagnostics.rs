@@ -1,5 +1,10 @@
 //! Production diagnostic report helpers shared by `rquickshare-lan-diag`.
 
+#[cfg(any(windows, target_os = "linux"))]
+mod peer;
+#[cfg(any(windows, target_os = "linux"))]
+pub use peer::run as run_peer_session;
+
 use std::net::{IpAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
@@ -36,7 +41,6 @@ pub struct CapabilityEntry {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ReceiveDirCheck {
-    pub path: String,
     pub pinned: bool,
     pub safe_publication_supported: bool,
     pub error: Option<String>,
@@ -74,7 +78,7 @@ pub struct DiagnosticReport {
 }
 
 pub fn cli_usage() -> &'static str {
-    "Usage: rquickshare-lan-diag [--json] [--check-receive-dir <path>] [--check-send-source <path>]... [--check-lan]"
+    "Usage: rquickshare-lan-diag [--json] [--check-receive-dir <path>] [--check-send-source <path>]... [--check-lan]\nInteractive acceptance (Linux / Windows): --peer-discover | --peer-receive <directory> | --peer-send-text <IPv4:port> <text> | --peer-send-files <IPv4:port> <paths>..."
 }
 
 pub fn parse_cli_args<I, S>(args: I) -> Result<CliAction, String>
@@ -119,7 +123,7 @@ pub fn build_diagnostic_report(check_receive_dir: Option<&Path>) -> DiagnosticRe
 }
 
 pub fn build_diagnostic_report_with_request(request: &DiagnosticRequest) -> DiagnosticReport {
-    let caps = CapabilitySet::for_current_target();
+    let caps = CapabilitySet::unprobed_for_current_target();
     let capabilities = CapabilityKind::ALL
         .iter()
         .map(|kind| match caps.status(*kind) {
@@ -140,13 +144,11 @@ pub fn build_diagnostic_report_with_request(request: &DiagnosticRequest) -> Diag
         let policy = ReceivePolicy::new(Some(path.to_path_buf()));
         match policy.snapshot().pin() {
             Ok(root) => ReceiveDirCheck {
-                path: path.display().to_string(),
                 pinned: true,
                 safe_publication_supported: root.supports_safe_publication(),
                 error: None,
             },
             Err(err) => ReceiveDirCheck {
-                path: path.display().to_string(),
                 pinned: false,
                 safe_publication_supported: false,
                 error: Some(err.kind().to_string()),
@@ -192,7 +194,10 @@ pub fn report_checks_passed(report: &DiagnosticReport) -> bool {
         }
     }
     if let Some(check) = &report.lan_readiness_check {
-        if !check.loopback_tcp_bind_ok {
+        if !check.loopback_tcp_bind_ok
+            || check.error.is_some()
+            || check.ipv4_non_loopback_count == 0
+        {
             return false;
         }
     }
@@ -417,7 +422,10 @@ mod tests {
         // Assert
         let lan = report.lan_readiness_check.as_ref().unwrap();
         assert!(lan.loopback_tcp_bind_ok);
-        assert!(report_checks_passed(&report));
+        assert_eq!(
+            report_checks_passed(&report),
+            lan.error.is_none() && lan.ipv4_non_loopback_count > 0
+        );
         assert!(json.contains("\"loopback_tcp_bind_ok\":true"));
         assert!(json.contains("\"ipv4_non_loopback_count\""));
         assert!(json.contains("\"ipv6_non_loopback_count\""));
@@ -488,6 +496,20 @@ mod tests {
         // Act / Assert
         assert!(report_checks_passed(&base));
         assert!(!report_checks_passed(&failed_lan));
+        failed_lan
+            .lan_readiness_check
+            .as_mut()
+            .unwrap()
+            .loopback_tcp_bind_ok = true;
+        assert!(!report_checks_passed(&failed_lan));
+        failed_lan.lan_readiness_check.as_mut().unwrap().error = None;
+        assert!(!report_checks_passed(&failed_lan));
+        failed_lan
+            .lan_readiness_check
+            .as_mut()
+            .unwrap()
+            .ipv4_non_loopback_count = 1;
+        assert!(report_checks_passed(&failed_lan));
         assert!(!report_checks_passed(&failed_send));
     }
 }

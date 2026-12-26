@@ -20,6 +20,9 @@ use crate::windows_host::protocol::{
 };
 
 const MAX_DEDUP_REQUESTS_PER_SESSION: usize = 64;
+// Preserve terminal IDs for the entire evaluation host lifetime. Exhaustion
+// fails closed instead of allowing an old command to target a reused ID.
+const MAX_EVALUATION_TRANSFERS: usize = 32;
 
 #[derive(Debug)]
 struct ClientSession {
@@ -83,7 +86,7 @@ impl Default for HostController {
 
 impl HostController {
     pub fn new() -> Self {
-        let caps = CapabilitySet::for_current_target();
+        let caps = CapabilitySet::unprobed_for_current_target();
         let capabilities = CapabilityKind::ALL
             .iter()
             .map(|kind| match caps.status(*kind) {
@@ -302,6 +305,12 @@ impl HostController {
                         message: "transferId already exists".to_owned(),
                     };
                 }
+                if self.transfers.len() >= MAX_EVALUATION_TRANSFERS {
+                    return ResponsePayload::Error {
+                        code: IpcErrorCode::InvalidState,
+                        message: "Evaluation transfer capacity exhausted".to_owned(),
+                    };
+                }
                 let summary = TransferSummary {
                     transfer_id: transfer_id.clone(),
                     direction: TransferDirection::Outbound,
@@ -331,6 +340,12 @@ impl HostController {
                     return ResponsePayload::Error {
                         code: IpcErrorCode::InvalidState,
                         message: "transferId already exists".to_owned(),
+                    };
+                }
+                if self.transfers.len() >= MAX_EVALUATION_TRANSFERS {
+                    return ResponsePayload::Error {
+                        code: IpcErrorCode::InvalidState,
+                        message: "Evaluation transfer capacity exhausted".to_owned(),
                     };
                 }
                 let summary = TransferSummary {
@@ -376,6 +391,15 @@ impl HostController {
                         message: "unknown transferId".to_owned(),
                     };
                 };
+                if !matches!(
+                    entry.state,
+                    TransferState::Active | TransferState::AwaitingConsent
+                ) {
+                    return ResponsePayload::Error {
+                        code: IpcErrorCode::InvalidState,
+                        message: "transfer is already terminal".to_owned(),
+                    };
+                }
                 entry.state = TransferState::Cancelled;
                 let updated = entry.clone();
                 self.broadcast_event(HostEvent::TransferUpdated { transfer: updated });

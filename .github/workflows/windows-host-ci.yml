@@ -3,10 +3,15 @@ name: Windows host CI
 # Native Windows MSVC runtime gate for Stage 3 storage and the Stage 4A
 # per-user named-pipe host. Cross-compilation on Linux does not replace it.
 on:
-  push:
-    branches: ['feat/**']
   pull_request:
     branches: [dev, master]
+    paths:
+      - 'core_lib/**'
+      - 'native_desktop/Cargo.lock'
+      - 'native_desktop/packaging/licenses/**'
+      - 'app/main/src-tauri/Cargo.lock'
+      - 'scripts/native_rpm_licenses.py'
+      - '.github/workflows/windows-host-ci.yml'
   workflow_dispatch:
 
 permissions:
@@ -130,6 +135,16 @@ jobs:
           $ran = (Select-String -Path $log -Pattern '^running (\d+) tests?' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value } | Measure-Object -Sum).Sum
           if (-not $ran -or $ran -lt 1) { throw "no tests matched the filter: --no-default-features windows_host::" }
 
+      - name: Exercise Windows production held-source adapter
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          cmd /c "cargo test --lib --locked --no-default-features given_windows_held_source_when_preparing_transfer > `"$log`" 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content -Path $log
+          if ($code -ne 0) { exit $code }
+          if (-not (Select-String -Path $log -Pattern '^running 1 test$')) { throw "expected one production adapter test" }
+
       - name: Diagnostics tests
         run: |
           $ErrorActionPreference = 'Stop'
@@ -144,7 +159,7 @@ jobs:
       - name: Build diagnostic and host binaries
         run: |
           $ErrorActionPreference = 'Stop'
-          cargo build --locked --bin rquickshare-lan-diag --bin rquickshare-win-host
+          cargo build --locked --no-default-features --bin rquickshare-lan-diag --bin rquickshare-win-host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run LAN diagnostic readiness probe
@@ -160,3 +175,48 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & .\target\debug\rquickshare-win-host.exe --smoke-self-check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  fedora-license-review:
+    name: Review changed locked Fedora dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect stale license evidence
+        id: evidence
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, os
+          from pathlib import Path
+          policy = json.loads(Path("native_desktop/packaging/licenses/fedora-policy.json").read_text())
+          current = {name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
+                     for name in ("core_lib/Cargo.lock", "native_desktop/Cargo.lock")}
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("stale=" + str(current != policy["evidence"]["locks"]).lower(), file=out)
+          PYTHON
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # dtolnay/rust-toolchain@stable
+        if: steps.evidence.outputs.stale == 'true'
+      - name: Derive reviewable candidate from locked sources
+        if: steps.evidence.outputs.stale == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .cargo
+          cargo vendor --locked --versioned-dirs --manifest-path native_desktop/Cargo.toml --sync core_lib/Cargo.toml vendor > .cargo/config.toml
+          python3 scripts/native_rpm_licenses.py prepare
+          mkdir -p "$RUNNER_TEMP/license-review"
+          cp native_desktop/packaging/licenses/{fedora-policy.json,THIRD_PARTY_LICENSES.txt} "$RUNNER_TEMP/license-review/"
+      - name: Upload candidate notices for maintainer review
+        if: steps.evidence.outputs.stale == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: fedora-license-review
+          path: ${{ runner.temp }}/license-review/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Require reviewed license evidence
+        if: steps.evidence.outputs.stale == 'true'
+        run: |
+          echo "Review and commit the regenerated evidence before integration."
+          exit 1

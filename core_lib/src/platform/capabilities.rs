@@ -192,6 +192,18 @@ impl CapabilitySet {
         Self { entries }
     }
 
+    /// Native adapters must verify runtime axes before reporting availability to
+    /// diagnostics or an external client.
+    pub(crate) fn unprobed_for_current_target() -> Self {
+        let mut caps = Self::for_current_target();
+        for input in caps.entries.values_mut() {
+            input.hardware = AxisState::Unknown;
+            input.permission = PermissionState::Unknown;
+            input.runtime = AxisState::Unknown;
+        }
+        caps
+    }
+
     pub(crate) fn set_input(&mut self, kind: CapabilityKind, input: CapabilityInput) {
         self.entries.insert(kind, input);
     }

@@ -322,7 +322,7 @@ fn given_diagnostic_report_when_built_with_receive_dir_then_json_and_human_outpu
     let human = crate::diagnostics::format_human_report(&report);
 
     // Assert
-    assert!(report.lan_eligible);
+    assert!(!report.lan_eligible);
     assert_eq!(report.capabilities.len(), CapabilityKind::ALL.len());
     let check = report.receive_dir_check.as_ref().unwrap();
     assert!(check.pinned);
@@ -330,7 +330,7 @@ fn given_diagnostic_report_when_built_with_receive_dir_then_json_and_human_outpu
         check.safe_publication_supported,
         cfg!(any(target_os = "linux", target_os = "windows"))
     );
-    assert!(json.contains("\"lan_eligible\":true"));
+    assert!(json.contains("\"lan_eligible\":false"));
     assert!(human.contains("rquickshare-lan-diag"));
 }
 

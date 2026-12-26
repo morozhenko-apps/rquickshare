@@ -13,11 +13,12 @@
 //!   step to eliminate TOCTOU and intermediate symlink/junction traversal.
 //! - Staging files are created inside the pinned parent handle with `DELETE` access,
 //!   exclusive sharing, and immediately armed with `FileDispositionInfo { DeleteFile: true }`
-//!   so cancellation, drop, or process crash removes unpublished partial files.
+//!   so cancellation or drop removes unpublished partial files while the disposition is armed.
 //! - Atomic publication executes `NtSetInformationFile(FileRenameInformation)` with
 //!   `RootDirectory` set to the pinned parent handle and `ReplaceIfExists = false`,
 //!   after clearing delete-on-close (`DeleteFile: false`) immediately before the rename,
-//!   and re-arms delete-on-close if the rename fails so unpublished staging is still removed.
+//!   and re-arms delete-on-close if the rename fails. Abrupt termination during
+//!   the publication transition may leave an unpublished staging file.
 
 use std::ffi::OsStr;
 use std::fs::File;
