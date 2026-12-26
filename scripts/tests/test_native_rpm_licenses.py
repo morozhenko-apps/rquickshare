@@ -117,8 +117,8 @@ class FedoraNoticeTests(unittest.TestCase):
         self.assertIn("(Apache-2.0 OR MIT)", policy["binary_licenses"])
         self.assertIn("CC0-1.0", policy["binary_licenses"])
         self.assertIn("Unicode-DFS-2016", policy["binary_licenses"])
-        self.assertEqual(policy["evidence"]["linked_count"], 249)
-        self.assertEqual(policy["evidence"]["vendor_count"], 429)
+        self.assertEqual(policy["evidence"]["linked_count"], 247)
+        self.assertEqual(policy["evidence"]["vendor_count"], 418)
 
 
 if __name__ == "__main__":

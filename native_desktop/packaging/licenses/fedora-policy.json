@@ -51,15 +51,15 @@
       "(LGPL-2.1-or-later OR MPL-2.0)",
       "(MIT OR Unlicense)"
     ],
-    "bundle_sha256": "6273e929cd575266a35c6d3b806105f1253261ea358ad35e9e894ee32b993e31",
-    "graph_sha256": "41d33eb50bf993a982a2527e0bc58e89056b9aedc8cabc3c2b2c7dcbb7672972",
-    "linked_count": 249,
+    "bundle_sha256": "60cec817591b45265c4c090d0f8ad375675a63dddb4e5a36e7a49f5d2979ffef",
+    "graph_sha256": "ee294de0e2f0606416050e9bb040be764bd2323af0a8ddce130236a766993d1a",
+    "linked_count": 247,
     "locks": {
-      "core_lib/Cargo.lock": "39d8010f98525568d1e33cfca0ad461499cd8aec662592d98893068402ab4063",
-      "native_desktop/Cargo.lock": "c5c62909196614ef26587148fc3792d114ac6abab7a2214407d68512703482da"
+      "core_lib/Cargo.lock": "d7ad0da6b99c91d8c3e24c97adf98448520f03016bd5e8f26d1010d081aa3011",
+      "native_desktop/Cargo.lock": "420cb9d62b400a8a3569fd909df7b0cd7628243646a3e6555498e07b6a417c2f"
     },
-    "source_inventory_sha256": "f010e81fd850d058c4cb18f46383a23714234b4976d6fd2d4fb82baa06f71e74",
-    "vendor_count": 429
+    "source_inventory_sha256": "277c44ec3b131c546d2a927ca7d9d6a4e810bca6e668ea889e3acb4dbef740e3",
+    "vendor_count": 418
   },
   "fedora_license_data": {
     "additional_source_only_checked": [
