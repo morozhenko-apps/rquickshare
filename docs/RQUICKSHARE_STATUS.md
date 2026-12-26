@@ -57,10 +57,10 @@ The Windows NTFS backend uses held receive and send authority. The diagnostic pe
 
 | Gate | Current evidence |
 | --- | --- |
-| Portable core and Linux contracts | Locked Linux/core and regression checks passed on [PR #119](https://github.com/morozhenko-apps/rquickshare/pull/119). Subsequent changes require their own gates. |
-| Windows storage and evaluation IPC | Native MSVC checks passed on PR #119. Crash-safe link publication and consent interruption require fresh checks. |
+| Portable core and Linux contracts | Locked Linux/core, diagnostic consent and native GTK regression checks passed on [PR #120](https://github.com/morozhenko-apps/rquickshare/pull/120). |
+| Windows storage and evaluation IPC | Native MSVC checks passed on PR #120, including NTFS publication, abrupt process exit, held outgoing source and host/IPC evaluation. |
 | Physical LAN | Windows ↔ Android and Windows ↔ Linux transfers, interruption and consent remain untested. |
 | Fedora packaging | Locked dependency notices were regenerated and checked on PR #119; subsequent RPM candidates require package verification. |
 | Windows desktop | Production IPC binding, lifecycle and C# interoperability remain open. |
 
-The initial storage scope is local NTFS. Network shares and other filesystems are unsupported. The rename-based implementation in PR #119 can leave an unpublished staging file during abrupt termination. The link-based replacement requires native process-exit acceptance; existing orphan staging files are not automatically deleted. See [Testing](RQUICKSHARE_TESTING.md) and [the Release Contract](RELEASE_CONTRACT.md). No support-matrix or release authorization follows from portability source changes.
+The initial storage scope is local NTFS. Network shares and other filesystems are unsupported. Native Windows regression checks verified staging cleanup on process exit before and after the link-based publication transition. Existing orphan staging files from earlier implementations are not automatically deleted. Physical LAN peer acceptance remains untested. See [Testing](RQUICKSHARE_TESTING.md) and [the Release Contract](RELEASE_CONTRACT.md). No support-matrix or release authorization follows from portability source changes.
