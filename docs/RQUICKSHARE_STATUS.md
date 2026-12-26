@@ -53,6 +53,62 @@ The current core manifest references Martichou's unsolicited-announcement fork. 
 
 Before selecting a replacement, inventory current API usage including forced re-announcement, compare upstream release notes and advisories, verify license and minimum Rust version, and test registration, re-announcement, browsing, removal, visibility changes, interface changes, IPv4/IPv6, malformed input, cancellation and shutdown. Confirm actual Android interoperability and Linux parity, then verify locked builds on Windows and macOS. Keep detailed security findings in restricted records. No dependency change or security conclusion is implied by this evaluation.
 
+#### Current dependency and fork delta
+
+`core_lib/Cargo.toml` depends on `mdns-sd` from `https://github.com/Martichou/mdns-sd`, branch `unsolicited`. `core_lib/Cargo.lock` pins revision `c3d6ec2e173ac2cf8306943f70026c37c2ab1dd7`, crate version `0.10.4`, license `Apache-2.0 OR MIT`, declared `rust-version` `1.61.0`.
+
+That revision is two commits ahead of upstream `0.10.4` (`4d719a3`, "Bump up version to 0.10.4"):
+
+| Commit | Date | Change |
+| --- | --- | --- |
+| `d7450208f4e834096bc15f2dba8f1f786c53fea1` | 2024-02-14 | Adds public `ServiceDaemon::register_resend(&self, fullname: &str)`. The internal `Command::RegisterResend` path already existed in `0.10.4` and sends an unsolicited response for a service already registered by this host. The fork only exposes that path. |
+| `c3d6ec2e173ac2cf8306943f70026c37c2ab1dd7` | 2024-02-15 | Adds public `AddrType::{V4, V6, BOTH}` and changes `ServiceInfo::enable_addr_auto()` to `enable_addr_auto(addr_type: AddrType)`, filtering automatically inserted addresses by family. |
+
+`core_lib` uses `register_resend` when a BLE event or receiver-refresh event asks to rebroadcast a visible service. The call site notes that Android may not see an mDNS service that was already running before Quick Share discovery started. Advertisement calls `.enable_addr_auto(AddrType::V4)`.
+
+API surface used by `core_lib/src/hdl/mdns.rs` and `core_lib/src/hdl/mdns_discovery.rs`:
+
+- `ServiceDaemon::new`, `register`, `register_resend`, `unregister`, `monitor`, `browse`, `shutdown`
+- `ServiceInfo::new`, `enable_addr_auto(AddrType::V4)`, `get_fullname`, `get_hostname`, `get_port`, `get_addresses_v4`, `get_property`
+- `ServiceEvent::ServiceResolved`, `ServiceRemoved`, `SearchStarted`, `SearchStopped`
+- `AddrType`
+
+#### Comparison
+
+Sources checked on 2026-12-26: crates.io metadata and published crate sources for `mdns-sd 0.23.1`, `zeroconf 0.18.0`, `astro-dnssd 0.3.12` and `libmdns 0.10.1`; the local Cargo checkout of the fork; Microsoft Learn for `DnsServiceRegister`.
+
+| Option | Maintenance | Linux / Windows / macOS | Windows runtime prerequisite | Forced re-announcement used by rquickshare | Dual-stack | License | Migration risk |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Current fork `Martichou/mdns-sd` `unsolicited` @ `c3d6ec2e` (`0.10.4`) | Git branch, not a published crates.io release. Last fork commits are dated 2024-02-14 and 2024-02-15. | Pure Rust. Upstream `0.10.4` lineage is the same library later maintained for Linux, Windows and macOS; this fork's runtime on Windows/macOS is unverified here. | No Bonjour install identified in the fork sources. | Public `register_resend` exists and is called by `core_lib`. | Fork can select `AddrType::V4`, `V6` or `BOTH`. rquickshare selects `V4` only. | `Apache-2.0 OR MIT`, compatible with `GPL-3.0-only`. | Baseline. Git dependency, older than current upstream. |
+| Upstream `mdns-sd` `0.23.1` ([keepsimple1/mdns-sd](https://github.com/keepsimple1/mdns-sd), crates.io release 2026-12-18) | Published and recently released (`0.23.0` on 2026-12-14, `0.23.1` on 2026-12-18). Declared `rust-version` `1.71.0`. | README states support for macOS, Linux and Windows, and for IPv4 and IPv6. | README does not require Apple Bonjour. | No public `register_resend`. `register` documents re-announcing by calling `register` again. Internal `RegisterResend` remains private. Equivalence to the fork's public resend, including probe behavior, is unverified. | `enable_addr_auto()` takes no `AddrType` argument, so the fork call `enable_addr_auto(AddrType::V4)` does not compile unchanged. `get_addresses()` returns `ScopedIp`. | `Apache-2.0 OR MIT`. | API break on `enable_addr_auto`, missing public resend, many releases since `0.10.4`. |
+| `zeroconf` `0.18.0` (crates.io updated 2026-04-07) | Published wrapper over Bonjour or Avahi. | Linux uses Avahi client libraries; Apple platforms use Bonjour. | README: Bonjour must be installed on Windows. | Platform DNS-SD wrappers do not expose the fork's `register_resend`. Android Quick Share re-announcement behavior is unverified. | Wrapper depends on the platform daemon. | LICENSE file is MIT. | Adds a Windows Bonjour installation requirement and native library linkage. |
+| `astro-dnssd` `0.3.12` (crates.io updated 2026-12-11) | Published DNS-SD wrapper. | Linux links `avahi-compat-libdns_sd` or `dns_sd`. Apple uses Bonjour. Default Windows links `dnsapi`. | Default Windows build links `dnsapi` and does not require the Bonjour SDK. The `win-bonjour` feature requires `BONJOUR_SDK_HOME` and links `dnssd`. `DnsServiceRegister` is documented for Windows 10 desktop apps, library `dnsapi.lib`, DLL `dnsapi.dll`. Non-admin runtime is unverified. | No equivalent public forced-resend API was identified. `DnsServiceRegister` cannot change a registration in place; the wrapper de-registers and registers again to replace TXT. Android interoperability is unverified. | Browse comments mention IPv4 or IPv6 addresses; dual-stack behavior for Quick Share is unverified. | `MIT OR Apache-2.0`. | FFI, Avahi compatibility library on Linux, and unverified re-announcement semantics. |
+| `libmdns` `0.10.1` (crates.io updated 2025-09-06) | Pure Rust responder. | Responder library; platform runtime not evaluated here. | No Bonjour requirement identified. | Public API registers and unregisters local services. No browse/discovery API was found in the inspected public surface, so it does not cover rquickshare discovery. | Not evaluated as a discovery replacement. | MIT. | Cannot replace browsing plus forced re-announcement without additional discovery code. |
+
+The `mdns` crate `3.0.0` was last updated on crates.io on 2021-01-29 and is not treated as a maintained candidate.
+
+#### Other Stage 1 evaluation items
+
+- Dual-stack boundary: advertisement is IPv4-only via `enable_addr_auto(AddrType::V4)` in `core_lib/src/hdl/mdns.rs`; discovery candidates use `get_addresses_v4()` and `Vec<Ipv4Addr>` in `core_lib/src/hdl/mdns_discovery.rs`; the transport listener binds `0.0.0.0` in `core_lib/src/lib.rs`. Changing this is a separate behavior decision.
+- Shared Cargo workspace: the repository has no root `Cargo.toml`. The architecture keeps one repository and says to extract crates only when a second implementation needs that separation. No workspace change is proposed here.
+
+#### Recommendation and decision criteria
+
+Keep the current fork. Do not change `Cargo.toml` or `Cargo.lock` from this evaluation.
+
+Upstream `mdns-sd 0.23.1` is the maintained published candidate if a later migration is approved, but only after all of the following hold:
+
+1. Forced re-announcement equivalent to `register_resend` is available, either by a verified `register` re-announce or by a small independently implemented public resend, without changing visibility or registration identity.
+2. IPv4-only automatic addresses remain the Linux default unless dual-stack is separately approved.
+3. Linux parity tests pass, and locked library builds succeed for Linux x64, Windows x64 and macOS ARM64.
+4. Android Quick Share interoperability is confirmed on a real peer. This Linux host did not run that check.
+5. Windows runtime does not require installing Apple Bonjour, and non-admin execution is checked on Windows.
+6. The replacement stays license-compatible with `GPL-3.0-only` and uses a reproducible lockfile. Prefer a published crate over a git branch.
+
+Platform DNS-SD is not recommended for this stage: `zeroconf` documents a Windows Bonjour installation requirement, and neither wrapper was shown to provide the forced re-announcement path rquickshare uses.
+
+Verified here: fork commit delta, `core_lib` API usage, upstream `0.23.1` public API and README platform claims, crate licenses, and documented Windows DNS-SD prerequisites. Unverified: runtime mDNS on Windows and macOS, real Android Quick Share interoperability, and whether upstream `register` reproduces `register_resend`.
+
 
 ## Validation state
 

@@ -44,6 +44,12 @@ Keep one repository and one Rust application service. Introduce internal boundar
 
 Positioned file reads and writes go through shared helpers. Unix, including the Linux default, uses `FileExt` and does not move the file cursor. Windows uses the standard positioned calls. Linux-only services, safe directory authority and the D-Bus daemon stay behind `target_os = "linux"`.
 
+### Stage 1 mDNS dependency boundary
+
+LAN advertisement and discovery use `mdns-sd` from the `Martichou/mdns-sd` `unsolicited` branch at `c3d6ec2e`. Relative to upstream `0.10.4`, that fork adds public `ServiceDaemon::register_resend` and family-selective `ServiceInfo::enable_addr_auto(AddrType)`. rquickshare calls `register_resend` to rebroadcast a visible service and selects `AddrType::V4`.
+
+Keep this dependency until a replacement preserves forced re-announcement, keeps IPv4-only automatic addresses unless dual-stack is separately approved, and passes Linux parity plus locked builds for Linux, Windows and macOS. Upstream `mdns-sd 0.23.1` has no public `register_resend` and a different `enable_addr_auto()` signature. `zeroconf` documents that Bonjour must be installed on Windows. The comparison and decision criteria are recorded in [status](RQUICKSHARE_STATUS.md#mdns-dependency-evaluation). This boundary does not change the dependency, dual-stack behavior, or repository layout.
+
 Internal Stage 2 contracts under `core_lib/src/platform` resolve five-axis capabilities and define portable boundaries for held outgoing source authority, held receive destination authority, single-writer settings persistence and single-owner service commands/events behind the existing Linux adapters; the Linux settings worker, received-file opener and native runtime consume these internal contracts directly without changing Linux defaults or D-Bus behavior.
 
 ### Windows safe receive storage (Stage 3)
