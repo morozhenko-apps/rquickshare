@@ -412,7 +412,7 @@ mod linux_parity {
             .unwrap();
 
         let mut head = [0u8; 16];
-        let head_read = sample.read_chunk_at(0, &mut head).unwrap();
+        let head_read = SendSourceFileContract::read_chunk_at(sample, 0, &mut head).unwrap();
         let mut tail = [0u8; 32];
         let tail_read = sample.read_chunk_at(16, &mut tail).unwrap();
         let mut at_eof = [0u8; 8];

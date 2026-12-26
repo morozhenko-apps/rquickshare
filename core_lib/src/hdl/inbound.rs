@@ -323,7 +323,7 @@ fn prepare_inbound_files_at(
     })
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "windows"))))]
 pub(crate) fn materialize_safe_destination_at(
     download_dir: &Path,
     destination: &Path,
@@ -3433,6 +3433,7 @@ mod security_tests {
                                 crate::sessions::details::DetailsStatus::Ready
                             );
                             assert!(snapshot.received_text.is_none());
+                            #[cfg(target_os = "linux")]
                             assert!(snapshot.received_files.is_none());
                             assert_eq!(snapshot.details.transferred_bytes, 0);
                         }

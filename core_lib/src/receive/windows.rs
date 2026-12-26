@@ -764,4 +764,92 @@ mod tests {
         assert!(!original.join("bound.txt").exists());
         assert_eq!(std::fs::read(moved.join("bound.txt")).unwrap(), b"pinned");
     }
+
+    fn create_ntfs_junction(junction: &Path, target: &Path) {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(junction)
+            .arg(target)
+            .status()
+            .expect("invoke cmd mklink /J");
+        assert!(status.success(), "mklink /J failed with status {status}");
+    }
+
+    #[test]
+    fn given_ntfs_junction_root_when_pinning_then_reparse_point_is_rejected() {
+        // Arrange
+        let base = tempfile::tempdir().unwrap();
+        let target = base.path().join("real_target");
+        let junction = base.path().join("junction_root");
+        std::fs::create_dir(&target).unwrap();
+        create_ntfs_junction(&junction, &target);
+
+        // Act
+        let result = WindowsRoot::pin(&junction);
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(result.err().unwrap().kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn given_intermediate_ntfs_junction_when_staging_or_opening_then_reparse_traversal_is_rejected()
+    {
+        // Arrange
+        let base = tempfile::tempdir().unwrap();
+        let root_dir = base.path().join("inbox");
+        let outside = base.path().join("outside");
+        std::fs::create_dir(&root_dir).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("outside.txt"), b"outside").unwrap();
+        let junction = root_dir.join("jump");
+        create_ntfs_junction(&junction, &outside);
+
+        let root = WindowsRoot::pin(&root_dir).unwrap();
+
+        // Act
+        let stage_res = root.stage_file(&root.display().join("jump/escape.txt"));
+        let open_res = root.open_received("jump/outside.txt");
+
+        // Assert
+        assert!(stage_res.is_err());
+        assert!(open_res.is_err());
+        assert!(!outside.join("escape.txt").exists());
+    }
+
+    #[test]
+    fn given_non_directory_or_missing_root_when_pinning_then_fails_closed() {
+        // Arrange
+        let base = tempfile::tempdir().unwrap();
+        let regular_file = base.path().join("not_a_dir.txt");
+        std::fs::write(&regular_file, b"data").unwrap();
+        let missing = base.path().join("does_not_exist");
+
+        // Act / Assert
+        assert!(WindowsRoot::pin(&regular_file).is_err());
+        assert!(WindowsRoot::pin(&missing).is_err());
+    }
+
+    #[test]
+    fn given_existing_target_file_when_publishing_then_overwrite_is_rejected_and_stage_is_cleaned()
+    {
+        // Arrange
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("existing.txt");
+        std::fs::write(&existing, b"original-content").unwrap();
+        let root = WindowsRoot::pin(dir.path()).unwrap();
+
+        // Act
+        let (mut file, publication) = root
+            .stage_file(&root.display().join("existing.txt"))
+            .unwrap();
+        file.write_all(b"new-content").unwrap();
+        let result = publication.publish(&file, 11);
+        drop(file);
+
+        // Assert
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&existing).unwrap(), b"original-content");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }
