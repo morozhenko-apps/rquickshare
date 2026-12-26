@@ -174,12 +174,13 @@ impl CapabilitySet {
                 CapabilityKind::BluetoothTransport => {
                     CapabilityInput::assumed_ready(has_experimental, is_linux)
                 }
-                CapabilityKind::SafeReceiveStorage => CapabilityInput::assumed_ready(
-                    true,
-                    cfg!(any(target_os = "linux", target_os = "windows")),
-                ),
-                CapabilityKind::SafeSendSource
-                | CapabilityKind::SettingsPersistence
+                CapabilityKind::SafeReceiveStorage | CapabilityKind::SafeSendSource => {
+                    CapabilityInput::assumed_ready(
+                        true,
+                        cfg!(any(target_os = "linux", target_os = "windows")),
+                    )
+                }
+                CapabilityKind::SettingsPersistence
                 | CapabilityKind::SessionService
                 | CapabilityKind::Notifications
                 | CapabilityKind::Clipboard

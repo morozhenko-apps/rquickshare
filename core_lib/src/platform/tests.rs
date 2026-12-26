@@ -628,3 +628,37 @@ mod linux_parity {
         }
     }
 }
+
+#[test]
+fn given_current_target_capabilities_when_queried_then_safe_storage_matches_platform_support() {
+    // Arrange
+    let caps = CapabilitySet::for_current_target();
+    let expected_storage = cfg!(any(target_os = "linux", target_os = "windows"));
+
+    // Act
+    let receive_ready = caps.can_admit_file_receive();
+    let send_ready = caps.can_admit_file_send();
+
+    // Assert
+    assert_eq!(receive_ready, expected_storage);
+    assert_eq!(send_ready, expected_storage);
+    if expected_storage {
+        assert_eq!(
+            caps.status(CapabilityKind::SafeReceiveStorage),
+            CapabilityResolution::Available
+        );
+        assert_eq!(
+            caps.status(CapabilityKind::SafeSendSource),
+            CapabilityResolution::Available
+        );
+    } else {
+        assert_eq!(
+            caps.status(CapabilityKind::SafeReceiveStorage),
+            CapabilityResolution::Unavailable(UnavailableReason::UnsupportedOs)
+        );
+        assert_eq!(
+            caps.status(CapabilityKind::SafeSendSource),
+            CapabilityResolution::Unavailable(UnavailableReason::UnsupportedOs)
+        );
+    }
+}

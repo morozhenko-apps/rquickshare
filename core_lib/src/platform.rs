@@ -17,6 +17,9 @@ pub(crate) mod capabilities;
 pub(crate) mod contracts;
 #[allow(dead_code)]
 pub(crate) mod windows_name;
+#[cfg(windows)]
+#[allow(dead_code)]
+pub(crate) mod windows_source;
 
 #[cfg(test)]
 mod tests;
