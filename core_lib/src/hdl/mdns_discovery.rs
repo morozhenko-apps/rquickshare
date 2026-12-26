@@ -6,7 +6,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use futures::stream::{FuturesUnordered, StreamExt};
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+use mdns_sd::{IfKind, ResolvedService, ServiceDaemon, ServiceEvent};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
@@ -88,6 +88,7 @@ pub struct MDnsDiscovery {
 impl MDnsDiscovery {
     pub fn new(sender: broadcast::Sender<EndpointInfo>) -> Result<Self, anyhow::Error> {
         let daemon = ServiceDaemon::new()?;
+        daemon.disable_interface(IfKind::IPv6)?;
 
         Ok(Self { daemon, sender })
     }
@@ -150,11 +151,10 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn from_service(info: &mdns_sd::ServiceInfo) -> Option<Self> {
+    fn from_service(info: &ResolvedService) -> Option<Self> {
         let mut addresses: Vec<_> = info
             .get_addresses_v4()
             .into_iter()
-            .copied()
             .filter(is_not_self_ip)
             .collect();
         addresses.sort_unstable();
@@ -349,16 +349,19 @@ mod lifecycle_tests {
         assert!(!unverified_hint_collision(&cache, &alias));
     }
 
-    fn sample_service(name: &str, encoded: &str) -> mdns_sd::ServiceInfo {
-        mdns_sd::ServiceInfo::new(
-            "_FC9F5ED42C8A._tcp.local.",
-            name,
-            "fixture.local.",
-            "192.0.2.20",
-            4242,
-            &[("n", encoded)][..],
+    fn sample_service(name: &str, encoded: &str) -> Box<ResolvedService> {
+        Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                name,
+                "fixture.local.",
+                "192.0.2.20",
+                4242,
+                &[("n", encoded)][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
         )
-        .unwrap()
     }
 
     async fn run_fixture(
@@ -464,15 +467,18 @@ mod lifecycle_tests {
         let (sender, mut reader) = broadcast::channel::<EndpointInfo>(16);
         let mut cache = HashMap::new();
         // Build a real ServiceInfo without n=, rather than mocking its getter.
-        let missing = mdns_sd::ServiceInfo::new(
-            "_FC9F5ED42C8A._tcp.local.",
-            "missing-txt",
-            "fixture.local.",
-            "192.0.2.20",
-            4242,
-            &[("other", "x")][..],
-        )
-        .unwrap();
+        let missing = Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                "missing-txt",
+                "fixture.local.",
+                "192.0.2.20",
+                4242,
+                &[("other", "x")][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
+        );
         let result = run_fixture(
             &sender,
             CancellationToken::new(),
@@ -657,6 +663,248 @@ mod lifecycle_tests {
         assert!(event.port.is_none());
         assert!(event.rtype.is_none());
         assert!(reader.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn given_interface_ip_change_with_ipv6_when_re_resolved_then_only_new_ipv4_route_is_published(
+    ) {
+        // Arrange
+        let (sender, mut reader) = broadcast::channel::<EndpointInfo>(16);
+        let mut cache = HashMap::new();
+        let encoded =
+            crate::utils::gen_mdns_endpoint_info(DeviceType::Phone as u8, "Roaming Phone");
+        let initial = Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                "roam-peer",
+                "roam.local.",
+                "192.0.2.30",
+                4242,
+                &[("n", encoded.as_str())][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
+        );
+        let updated = Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                "roam-peer",
+                "roam.local.",
+                "fe80::1,192.0.2.31",
+                4242,
+                &[("n", encoded.as_str())][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
+        );
+        let (events, event_reader) = tokio::sync::mpsc::unbounded_channel();
+        events.send(ServiceEvent::ServiceResolved(initial)).unwrap();
+        let ctk = CancellationToken::new();
+
+        // Act
+        let drive = async {
+            let first = reader.recv().await.unwrap();
+            events.send(ServiceEvent::ServiceResolved(updated)).unwrap();
+            let second = reader.recv().await.unwrap();
+            ctk.cancel();
+            (first, second)
+        };
+        let event_reader = std::sync::Arc::new(tokio::sync::Mutex::new(event_reader));
+        let run = run_event_loop(
+            &sender,
+            ctk.clone(),
+            &mut cache,
+            || {
+                let event_reader = event_reader.clone();
+                async move {
+                    event_reader
+                        .lock()
+                        .await
+                        .recv()
+                        .await
+                        .ok_or_else(|| anyhow::anyhow!("closed"))
+                }
+            },
+            |_addr| async { Ok(()) },
+        );
+        let ((first, second), outcome) = tokio::join!(drive, run);
+
+        // Assert
+        outcome.unwrap();
+        assert_eq!(first.ip.as_deref(), Some("192.0.2.30"));
+        assert_eq!(second.ip.as_deref(), Some("192.0.2.31"));
+        assert_eq!(second.name.as_deref(), Some("Roaming Phone"));
+    }
+
+    #[tokio::test]
+    async fn given_multiple_peers_when_one_disappears_and_discovery_shuts_down_then_exact_tombstones_emit(
+    ) {
+        // Arrange
+        let (sender, mut reader) = broadcast::channel::<EndpointInfo>(16);
+        let mut cache = HashMap::new();
+        let peer_a = sample_service(
+            "peer-a",
+            &crate::utils::gen_mdns_endpoint_info(DeviceType::Phone as u8, "Peer A"),
+        );
+        let peer_b = sample_service(
+            "peer-b",
+            &crate::utils::gen_mdns_endpoint_info(DeviceType::Tablet as u8, "Peer B"),
+        );
+        let fullname_a = peer_a.get_fullname().to_owned();
+        let fullname_b = peer_b.get_fullname().to_owned();
+        let (events, event_reader) = tokio::sync::mpsc::unbounded_channel();
+        events.send(ServiceEvent::ServiceResolved(peer_a)).unwrap();
+        events.send(ServiceEvent::ServiceResolved(peer_b)).unwrap();
+        let ctk = CancellationToken::new();
+
+        // Act
+        let drive = async {
+            let first = reader.recv().await.unwrap();
+            let second = reader.recv().await.unwrap();
+            events
+                .send(ServiceEvent::ServiceRemoved(
+                    String::new(),
+                    fullname_a.clone(),
+                ))
+                .unwrap();
+            let removed_a = reader.recv().await.unwrap();
+            ctk.cancel();
+            (first, second, removed_a)
+        };
+        let event_reader = std::sync::Arc::new(tokio::sync::Mutex::new(event_reader));
+        let run = run_event_loop(
+            &sender,
+            ctk.clone(),
+            &mut cache,
+            || {
+                let event_reader = event_reader.clone();
+                async move {
+                    event_reader
+                        .lock()
+                        .await
+                        .recv()
+                        .await
+                        .ok_or_else(|| anyhow::anyhow!("closed"))
+                }
+            },
+            |_addr| async { Ok(()) },
+        );
+        let ((first, second, removed_a), outcome) = tokio::join!(drive, run);
+        withdraw_cached_endpoints(&mut cache, &sender);
+        let removed_b = reader.try_recv().unwrap();
+
+        // Assert
+        outcome.unwrap();
+        assert_eq!(first.present, Some(true));
+        assert_eq!(second.present, Some(true));
+        assert_eq!(removed_a.fullname, fullname_a);
+        assert_eq!(removed_a.present, Some(false));
+        assert!(removed_a.name.is_none() && removed_a.ip.is_none() && removed_a.port.is_none());
+        assert_eq!(removed_b.fullname, fullname_b);
+        assert_eq!(removed_b.present, Some(false));
+        assert!(reader.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn given_two_devices_with_identical_truncated_mdns_names_when_discovered_then_routes_never_merge(
+    ) {
+        // Arrange: two distinct devices whose >171-byte names share the exact same 171-byte prefix.
+        let shared_prefix = "P".repeat(crate::utils::MDNS_MAX_NAME_BYTES);
+        let full_name_a = format!("{shared_prefix}-device-alpha");
+        let full_name_b = format!("{shared_prefix}-device-beta");
+        assert!(full_name_a.len() <= crate::identity::MAX_NAME_BYTES);
+        assert!(full_name_b.len() <= crate::identity::MAX_NAME_BYTES);
+        assert_ne!(full_name_a, full_name_b);
+
+        let encoded_a =
+            crate::utils::gen_mdns_endpoint_info(DeviceType::Laptop as u8, &full_name_a);
+        let encoded_b =
+            crate::utils::gen_mdns_endpoint_info(DeviceType::Laptop as u8, &full_name_b);
+        assert_eq!(
+            crate::utils::parse_mdns_endpoint_info(&encoded_a)
+                .unwrap()
+                .1,
+            shared_prefix
+        );
+        assert_eq!(
+            crate::utils::parse_mdns_endpoint_info(&encoded_b)
+                .unwrap()
+                .1,
+            shared_prefix
+        );
+
+        let inst_a = crate::utils::gen_mdns_name(*b"DEV1");
+        let inst_b = crate::utils::gen_mdns_name(*b"DEV2");
+        let peer_a = Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                &inst_a,
+                "dev1.local.",
+                "192.0.2.41",
+                4242,
+                &[("n", encoded_a.as_str())][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
+        );
+        let peer_b = Box::new(
+            mdns_sd::ServiceInfo::new(
+                "_FC9F5ED42C8A._tcp.local.",
+                &inst_b,
+                "dev2.local.",
+                "192.0.2.42",
+                4242,
+                &[("n", encoded_b.as_str())][..],
+            )
+            .unwrap()
+            .as_resolved_service(),
+        );
+        let fullname_a = peer_a.get_fullname().to_owned();
+        let fullname_b = peer_b.get_fullname().to_owned();
+
+        let (sender, mut reader) = broadcast::channel::<EndpointInfo>(16);
+        let mut cache = HashMap::new();
+        let (events, event_reader) = tokio::sync::mpsc::unbounded_channel();
+        events.send(ServiceEvent::ServiceResolved(peer_a)).unwrap();
+        events.send(ServiceEvent::ServiceResolved(peer_b)).unwrap();
+        let ctk = CancellationToken::new();
+
+        // Act
+        let drive = async {
+            let first = reader.recv().await.unwrap();
+            let second = reader.recv().await.unwrap();
+            ctk.cancel();
+            (first, second)
+        };
+        let event_reader = std::sync::Arc::new(tokio::sync::Mutex::new(event_reader));
+        let run = run_event_loop(
+            &sender,
+            ctk.clone(),
+            &mut cache,
+            || {
+                let event_reader = event_reader.clone();
+                async move {
+                    event_reader
+                        .lock()
+                        .await
+                        .recv()
+                        .await
+                        .ok_or_else(|| anyhow::anyhow!("closed"))
+                }
+            },
+            |_addr| async { Ok(()) },
+        );
+        let ((first, second), outcome) = tokio::join!(drive, run);
+
+        // Assert: identical truncated mDNS names never collapse distinct routes.
+        outcome.unwrap();
+        assert_eq!(cache.len(), 2);
+        assert!(cache.contains_key(&fullname_a));
+        assert!(cache.contains_key(&fullname_b));
+        assert_ne!(first.fullname, second.fullname);
+        assert_ne!(first.ip, second.ip);
+        assert_eq!(first.name.as_deref(), Some(shared_prefix.as_str()));
+        assert_eq!(second.name.as_deref(), Some(shared_prefix.as_str()));
     }
 }
 

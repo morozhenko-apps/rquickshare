@@ -737,3 +737,44 @@ fn given_visibility_disk_failure_when_saved_then_precommit_is_unchanged_and_unce
         }
     }
 }
+
+#[test]
+fn given_saved_device_names_between_172_and_237_bytes_when_reloaded_then_persisted_name_is_preserved_and_mdns_serializes_safely(
+) {
+    // Arrange: test both 172 bytes (MDNS_MAX_NAME_BYTES + 1) and 237 bytes (identity::MAX_NAME_BYTES).
+    let lengths = [
+        crate::utils::MDNS_MAX_NAME_BYTES + 1,
+        crate::identity::MAX_NAME_BYTES,
+    ];
+    for len in lengths {
+        let f = Fixture::new();
+        let initial = f.store.load().unwrap();
+        let raw_name = "N".repeat(len);
+        let device_name = crate::identity::DeviceName::new(&raw_name).unwrap();
+        let mut edit = f.edit(&initial, 1);
+        edit.device_name = Some(device_name.clone());
+
+        // Act: persist to disk, reload from fresh Store, and serialize for mDNS.
+        f.store.save(edit).unwrap();
+        let reloaded = f.store.load().unwrap();
+        let loaded_name = reloaded
+            .values
+            .as_ref()
+            .and_then(|v| v.device_name.as_ref())
+            .expect("persisted device_name must reload without reset or loss");
+        let encoded = crate::utils::gen_mdns_endpoint_info(
+            crate::utils::DeviceType::Laptop as u8,
+            loaded_name.as_str(),
+        );
+        let (_, mdns_decoded) = crate::utils::parse_mdns_endpoint_info(&encoded).unwrap();
+
+        // Assert: stored name is preserved intact while mDNS TXT stays within RFC 1035.
+        assert_eq!(loaded_name.as_str(), raw_name);
+        assert_eq!(loaded_name.as_str().len(), len);
+        assert!(
+            crate::utils::MDNS_TXT_NAME_KEY_PREFIX_BYTES + encoded.len()
+                <= crate::utils::DNS_TXT_MAX_STRING_BYTES
+        );
+        assert_eq!(mdns_decoded.len(), crate::utils::MDNS_MAX_NAME_BYTES);
+    }
+}
