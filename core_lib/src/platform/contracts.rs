@@ -80,15 +80,15 @@ impl ReceiveDestinationContract for crate::receive::Root {
     }
 
     fn supports_safe_publication(&self) -> bool {
-        cfg!(target_os = "linux")
+        cfg!(any(target_os = "linux", target_os = "windows"))
     }
 
     fn open_received_member(&self, relative: &str) -> io::Result<File> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.open_received(relative)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         {
             let _ = relative;
             Err(io::Error::new(

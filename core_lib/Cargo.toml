@@ -16,6 +16,20 @@ path = "src/bin.rs"
 name = "rquickshare-daemon"
 path = "src/native_daemon.rs"
 
+[[bin]]
+name = "rquickshare-lan-diag"
+path = "src/lan_diag.rs"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", features = ["full"], optional = true }
 rustix = { version = "1.0", features = ["fs", "net", "process"] }

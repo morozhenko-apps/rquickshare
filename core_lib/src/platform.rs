@@ -15,6 +15,8 @@ use std::io::ErrorKind;
 pub(crate) mod capabilities;
 #[allow(dead_code)]
 pub(crate) mod contracts;
+#[allow(dead_code)]
+pub(crate) mod windows_name;
 
 #[cfg(test)]
 mod tests;

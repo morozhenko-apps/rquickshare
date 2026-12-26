@@ -28,6 +28,8 @@ mod byte_payload;
 pub mod channel;
 #[cfg(target_os = "linux")]
 pub mod clipboard_image;
+#[doc(hidden)]
+pub mod diagnostics;
 mod errors;
 mod file_reader;
 #[cfg(target_os = "linux")]

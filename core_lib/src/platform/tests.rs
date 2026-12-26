@@ -2,8 +2,10 @@ use super::capabilities::{
     AxisState, CapabilityInput, CapabilityKind, CapabilityResolution, CapabilitySet,
     PermissionState, UnavailableReason,
 };
+use super::contracts::OwnerEvent;
+#[cfg(target_os = "linux")]
 use super::contracts::{
-    OwnerCommand, OwnerError, OwnerEvent, ReceiveDestinationContract, SendSelectionContract,
+    OwnerCommand, OwnerError, ReceiveDestinationContract, SendSelectionContract,
     SendSourceFileContract, ServiceOwnerContract, SettingsStoreContract,
 };
 
@@ -198,6 +200,138 @@ fn given_owner_events_when_compared_then_variant_and_revision_distinguish_events
             revision: 2
         }
     );
+}
+
+#[test]
+fn given_windows_reserved_device_names_when_validated_then_all_are_rejected() {
+    // Arrange
+    use super::windows_name::{validate_windows_component, WindowsNameError};
+    let reserved = [
+        "CON",
+        "con",
+        "PRN.txt",
+        "aux.tar.gz",
+        "NUL",
+        "COM1",
+        "com9.log",
+        "LPT1",
+        "lpt9.bin",
+        "con .txt",
+    ];
+
+    // Act / Assert
+    for name in reserved {
+        assert_eq!(
+            validate_windows_component(name),
+            Err(WindowsNameError::ReservedDeviceName),
+            "expected reserved rejection for {name}"
+        );
+    }
+}
+
+#[test]
+fn given_windows_unsafe_paths_when_validated_then_ads_traversal_unc_and_trailing_chars_fail() {
+    // Arrange
+    use super::windows_name::{validate_windows_relative_path, WindowsNameError};
+    let cases = [
+        ("", WindowsNameError::Empty),
+        (r"\\?\C:\file.txt", WindowsNameError::UncOrDevicePrefix),
+        (r"\\.\NUL", WindowsNameError::UncOrDevicePrefix),
+        (r"\\server\share\a.txt", WindowsNameError::UncOrDevicePrefix),
+        ("//server/share/a.txt", WindowsNameError::UncOrDevicePrefix),
+        ("/etc/passwd", WindowsNameError::UncOrDevicePrefix),
+        ("C:file.txt", WindowsNameError::UncOrDevicePrefix),
+        ("C:/file.txt", WindowsNameError::UncOrDevicePrefix),
+        (
+            "file.txt:Zone.Identifier",
+            WindowsNameError::AlternateDataStream,
+        ),
+        ("sub/file.txt:ads", WindowsNameError::AlternateDataStream),
+        ("../escape.txt", WindowsNameError::TraversalComponent),
+        ("sub/../escape.txt", WindowsNameError::TraversalComponent),
+        ("./file.txt", WindowsNameError::TraversalComponent),
+        (r"sub\file.txt", WindowsNameError::TraversalComponent),
+        ("trailing.", WindowsNameError::TrailingDotOrSpace),
+        ("trailing ", WindowsNameError::TrailingDotOrSpace),
+        ("bad<name>.txt", WindowsNameError::ForbiddenCharacter),
+        ("bad*name.txt", WindowsNameError::ForbiddenCharacter),
+        ("ctrl\u{07}name.txt", WindowsNameError::ControlCharacter),
+        ("a//b.txt", WindowsNameError::Empty),
+    ];
+
+    // Act / Assert
+    for (input, expected) in cases {
+        assert_eq!(
+            validate_windows_relative_path(input),
+            Err(expected),
+            "unexpected result for {input:?}"
+        );
+    }
+}
+
+#[test]
+fn given_windows_unicode_and_utf16_length_boundaries_when_validated_then_255_passes_and_256_fails()
+{
+    // Arrange
+    use super::windows_name::{
+        validate_windows_component, validate_windows_relative_path, WindowsNameError,
+    };
+    let exact_255 = "a".repeat(255);
+    let over_256 = "a".repeat(256);
+    // Surrogate-pair emoji takes 2 UTF-16 code units each (128 * 2 = 256 > 255).
+    let emoji_over = "\u{1F600}".repeat(128);
+    let valid_unicode = "отчёт/данные-2026.txt";
+
+    // Act / Assert
+    assert!(validate_windows_component(&exact_255).is_ok());
+    assert_eq!(
+        validate_windows_component(&over_256),
+        Err(WindowsNameError::TooLongUtf16)
+    );
+    assert_eq!(
+        validate_windows_component(&emoji_over),
+        Err(WindowsNameError::TooLongUtf16)
+    );
+    assert_eq!(
+        validate_windows_relative_path(valid_unicode).unwrap(),
+        vec!["отчёт", "данные-2026.txt"]
+    );
+}
+
+#[test]
+fn given_windows_batch_names_when_case_insensitive_collision_occurs_then_rejected() {
+    // Arrange
+    use super::windows_name::{detect_case_insensitive_collisions, WindowsNameError};
+
+    // Act / Assert
+    assert!(detect_case_insensitive_collisions(&["a/one.txt", "a/two.txt"]).is_ok());
+    assert_eq!(
+        detect_case_insensitive_collisions(&["Docs/Report.txt", "docs/report.txt"]),
+        Err(WindowsNameError::CaseInsensitiveCollision)
+    );
+}
+
+#[test]
+fn given_diagnostic_report_when_built_with_receive_dir_then_json_and_human_output_are_structured() {
+    // Arrange
+    let dir = tempfile::tempdir().unwrap();
+
+    // Act
+    let report = crate::diagnostics::build_diagnostic_report(Some(dir.path()));
+    let json = serde_json::to_string(&report).unwrap();
+    let human = crate::diagnostics::format_human_report(&report);
+
+    // Assert
+    assert!(report.lan_eligible);
+    assert_eq!(report.capabilities.len(), CapabilityKind::ALL.len());
+    let check = report.receive_dir_check.as_ref().unwrap();
+    assert!(check.pinned);
+    assert_eq!(
+        check.safe_publication_supported,
+        cfg!(any(target_os = "linux", target_os = "windows"))
+    );
+    assert!(json.contains("\"lan_eligible\":true"));
+    assert!(human.contains("rquickshare-lan-diag"));
 }
 
 #[cfg(target_os = "linux")]
