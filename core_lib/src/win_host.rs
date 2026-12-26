@@ -4,12 +4,13 @@ use std::process::ExitCode;
 
 #[cfg(windows)]
 fn main() -> ExitCode {
+    use std::sync::{Arc, Mutex};
+
     use rqs_lib::windows_host::pipe::{
         build_per_user_sddl, current_user_identity, default_mutex_name, serve_named_pipe_sync,
         SecurityDescriptorGuard, SingleInstanceGuard,
     };
     use rqs_lib::windows_host::session::HostController;
-    use std::sync::{Arc, Mutex};
 
     let mut pipe_override: Option<String> = None;
     let mut mutex_override: Option<String> = None;

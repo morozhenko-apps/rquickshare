@@ -613,9 +613,10 @@ fn ntstatus_to_io_error(status: NTSTATUS) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::{Read, Write};
     use std::sync::{Arc, Barrier};
+
+    use super::*;
 
     #[test]
     fn given_windows_ntfs_root_when_staged_and_published_then_file_persists_without_staging_leftovers(

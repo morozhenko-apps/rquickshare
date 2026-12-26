@@ -2,12 +2,11 @@
 
 #[cfg(any(windows, target_os = "linux"))]
 mod peer;
-#[cfg(any(windows, target_os = "linux"))]
-pub use peer::run as run_peer_session;
-
 use std::net::{IpAddr, TcpListener};
 use std::path::{Path, PathBuf};
 
+#[cfg(any(windows, target_os = "linux"))]
+pub use peer::run as run_peer_session;
 use serde::Serialize;
 
 use crate::platform::capabilities::{CapabilityKind, CapabilityResolution, CapabilitySet};

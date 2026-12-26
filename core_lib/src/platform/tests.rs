@@ -336,11 +336,11 @@ fn given_diagnostic_report_when_built_with_receive_dir_then_json_and_human_outpu
 
 #[cfg(target_os = "linux")]
 mod linux_parity {
-    use super::*;
     use std::fs;
     use std::io::Read;
     use std::os::unix::fs::symlink;
 
+    use super::*;
     use crate::file_source::{OpenedSelection, SelectionLimits};
     use crate::receive::ReceivePolicy;
     use crate::service::native_settings::{

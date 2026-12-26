@@ -7,7 +7,6 @@
 
 use std::fs::File;
 use std::io;
-
 #[cfg(windows)]
 use std::io::ErrorKind;
 

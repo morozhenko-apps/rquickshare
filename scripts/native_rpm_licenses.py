@@ -18,7 +18,7 @@ TARGET = "x86_64-unknown-linux-gnu"
 MANIFESTS = ("core_lib/Cargo.toml", "native_desktop/Cargo.toml")
 NOTICE_NAME = re.compile(r"^(licen[cs]e|copying|copyright|notice|authors)([-_.]|$)", re.I)
 CRATE_KEY = re.compile(r"[A-Za-z0-9_-]+-[0-9][A-Za-z0-9.+-]*\Z")
-ROW = re.compile(r"(.+): ([A-Za-z0-9_-]+) v([0-9][A-Za-z0-9.+-]*)(?: \([^\r\n]*\))?\Z")
+PACKAGE_ROW = re.compile(r"([A-Za-z0-9_-]+) v([0-9][A-Za-z0-9.+-]*)(?: \([^\r\n]*\))?(?: \(\*\))?\Z")
 TOKEN = re.compile(r"[A-Za-z0-9.+-]+|[()]")
 MAX_NOTICE = 256 * 1024
 # These sources are retained in the SRPM, but Fedora links the system D-Bus library.
@@ -195,31 +195,45 @@ def read_vendor(root, license_root):
     return crates
 
 
-def linked_graph(root):
+def linked_packages(output):
+    """Parse Cargo package identities independently of display license formatting."""
+    packages = set()
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        match = PACKAGE_ROW.fullmatch(line)
+        require(match is not None, "Unexpected linked package identity")
+        name, version = match.groups()
+        packages.add(name + "-" + version)
+    require(packages, "Empty linked dependency output")
+    return packages
+
+
+def linked_graph(root, crates):
+    # Cargo chooses the actual target-specific linked package set. Licensing
+    # comes from the same locked vendored package manifests that supply notices.
+    declarations = {key: declared for key, (declared, _) in crates.items()}
+    for manifest in MANIFESTS:
+        package = tomllib.loads((root / manifest).read_text())["package"]
+        key = package["name"] + "-" + package["version"]
+        require(key not in declarations, "Project crate shadows a vendored identity")
+        declarations[key] = normalize(package.get("license"))
+
     graph = {}
     dbus_manifests = []
     for manifest in MANIFESTS:
-        packages = set()
-        command = ["cargo", "tree", "--locked", "--offline", "--manifest-path", manifest,
-                   "--target", TARGET, "--edges=no-build,no-dev,no-proc-macro", "--prefix", "none", "--format", "{l}: {p}"]
+        command = ["cargo", "tree", "--color", "never", "--locked", "--offline", "--manifest-path", manifest,
+                   "--target", TARGET, "--edges=no-build,no-dev,no-proc-macro", "--prefix", "none", "--format", "{p}"]
         output = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout
-        for line in output.splitlines():
-            if line.endswith(" (*)"):
-                continue
-            match = ROW.fullmatch(line)
-            require(match is not None, "Unexpected linked dependency output")
-            expression, name, version = match.groups()
-            key = name + "-" + version
-            value = normalize(expression)
-            require(key not in graph or graph[key] == value, "Conflicting linked crate license")
-            graph[key] = value
-            packages.add(key)
+        packages = linked_packages(output)
+        require(packages <= declarations.keys(), "Linked package has no locked license declaration")
+        graph.update({key: declarations[key] for key in packages})
         if any(key.startswith("libdbus-sys-") for key in packages):
             dbus_manifests.append(manifest)
     # The nested vendored dbus source is present in Source0 but must not be used by this RPM.
     require(dbus_manifests, "D-Bus dependency scope changed")
     for manifest in dbus_manifests:
-        command = ["cargo", "tree", "--locked", "--offline", "--manifest-path", manifest,
+        command = ["cargo", "tree", "--color", "never", "--locked", "--offline", "--manifest-path", manifest,
                    "--target", TARGET, "-e", "features", "-i", "libdbus-sys"]
         output = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout
         require('libdbus-sys feature "vendored"' not in output and 'libdbus-sys feature "pkg-config"' in output,
@@ -264,8 +278,8 @@ def derive(root, license_root, policy):
     require(policy.get("schema") == 1 and policy.get("target") == TARGET, "Invalid Fedora license policy")
     locks = {str(Path(manifest).with_name("Cargo.lock")): digest((root / manifest).with_name("Cargo.lock").read_bytes())
              for manifest in MANIFESTS}
-    graph = linked_graph(root)
     crates = read_vendor(root, license_root)
+    graph = linked_graph(root, crates)
     require(set(graph) - set(crates) == set(policy["project_crates"]), "Unexpected unvendored linked dependency")
     clauses = binary_license_clauses(graph, policy["additional_content_licenses"])
     legal = policy["fedora_license_data"]
