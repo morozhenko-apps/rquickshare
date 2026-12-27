@@ -37,7 +37,11 @@ class CIWorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(job['runs-on'], 'ubuntu-24.04')
         self.assertNotIn('environment', job)
         self.assertEqual(doc['permissions'], {'contents': 'read'})
-        self.assertIn('@sha256:', job['env']['FEDORA_IMAGE'])
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("fedora_release_image.sh prepare native", commands)
+        self.assertIn("fedora_release_image.sh cleanup native", commands)
+        self.assertEqual(commands.count("--pull=never"), 2)
+        self.assertNotIn("quay.io/fedora/fedora", commands)
         for step in job['steps']:
             self.assertNotIn('secrets.', str(step))
             self.assertNotIn('--privileged', str(step))
