@@ -138,12 +138,17 @@ jobs:
     if: github.ref == 'refs/heads/dev' && inputs.target == 'fedora'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      FEDORA_IMAGE: quay.io/fedora/fedora@sha256:a902c83c2c6880bc8db135c12e27e16e201ece0a80e56dcf62f8803ae8540552
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Verify and load signed Fedora release image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(bash scripts/fedora_release_image.sh prepare native)
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'FEDORA_IMAGE=%s\n' "$image" >> "$GITHUB_ENV"
       - name: Freeze exact source inputs
         shell: bash
         run: |
@@ -158,7 +163,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --platform linux/amd64 \
+          docker run --rm --platform linux/amd64 --pull=never \
             --volume "$FEDORA_WORK/source.tar:/input/source.tar:ro" \
             --volume "$FEDORA_WORK/out:/output" \
             -e RQS_FEDORA_CANDIDATE=1 -e SOURCE_DATE_EPOCH -e BUILD_UID="$(id -u)" -e BUILD_GID="$(id -g)" \
@@ -174,7 +179,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker run --rm --platform linux/amd64 \
+          docker run --rm --platform linux/amd64 --pull=never \
             --volume "$FEDORA_WORK/source.tar:/input/source.tar:ro" \
             --volume "$FEDORA_WORK/out:/output:ro" \
             -e RQS_FEDORA_CANDIDATE=1 "$FEDORA_IMAGE" bash -Eeuo pipefail -c '
@@ -203,6 +208,10 @@ jobs:
             ${{ env.FEDORA_WORK }}/out/NOT_A_RELEASE.txt
           if-no-files-found: error
           retention-days: 1
+      - name: Clean only the verified Fedora release image
+        if: always() && env.FEDORA_IMAGE != ''
+        shell: bash
+        run: bash scripts/fedora_release_image.sh cleanup native
       - name: Clean only this candidate workspace
         if: always()
         shell: bash
