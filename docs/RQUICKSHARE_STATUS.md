@@ -43,7 +43,7 @@ This supplement preserves the original stage order, scope and exit gates. The [a
 | 3 and 5 | Test LAN discovery with Android peers that temporarily lose their shared Wi-Fi connection when opening the sharing sheet; distinguish unavailable routes from empty discovery. |
 | 6 | Evaluate Finder Share Extension integration, explicit file selection and held source authority. |
 | 8 | Compare BLE advertising, GATT, MTU negotiation, Linux L2CAP, QR discovery, Windows hotspot and Wi-Fi Direct. Investigate transport feasibility before committing to adapter interfaces, without advancing implementation ahead of existing gates. Preserve authenticated peer binding, cancellation and LAN fallback eligibility. |
-| Linux distribution and build maintenance | Evaluate Flatpak Background portal integration and Thin LTO separately from platform acceptance. |
+| Linux distribution and build maintenance | Keep native distribution; Snap and Flathub/Flatpak are excluded from the current product scope to preserve full desktop integration, service ownership and transfer behavior. Evaluate Thin LTO separately from platform acceptance. |
 
 Use the reference project's [known limitations](https://github.com/asulwer/rquickshare/blob/HEAD/KNOWN_ISSUES.md) to derive regression cases for radio coexistence, first-connection failure, out-of-order protocol messages and interrupted discovery. Verify observations independently. No AirDrop implementation is established by this reference.
 
