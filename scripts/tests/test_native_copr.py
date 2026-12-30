@@ -547,15 +547,18 @@ class WorkflowContract(unittest.TestCase):
         self.assertIn("github.run_attempt == 1", workflow)
         self.assertIn("vars.COPR_SUBMISSION_ENABLED == 'true'", workflow)
         self.assertIn("environment: copr-release", workflow)
-        self.assertEqual(workflow.count("secrets.COPR_LOGIN"), 1)
-        self.assertEqual(workflow.count("secrets.COPR_TOKEN"), 1)
+        manual = workflow.split("\n  prepare-update:", 1)[0]
+        self.assertEqual(manual.count("secrets.COPR_LOGIN"), 1)
+        self.assertEqual(manual.count("secrets.COPR_TOKEN"), 1)
+        self.assertEqual(workflow.count("secrets.COPR_LOGIN"), 2)
+        self.assertEqual(workflow.count("secrets.COPR_TOKEN"), 2)
         self.assertEqual(workflow.count("first-submit --run-id"), 1)
 
 
     def test_given_native_acceptance_when_reviewed_then_read_only_signed_exact_package_gate(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/copr-release.yml").read_text()
-        acceptance = workflow.split("\n  verify-published:", 1)[1]
+        acceptance = workflow.split("\n  verify-published:", 1)[1].split("\n  prepare-update:", 1)[0]
         self.assertNotIn("secrets.", acceptance)
         self.assertNotIn("first-submit", acceptance)
         self.assertIn("verify-source --run-id", acceptance)
