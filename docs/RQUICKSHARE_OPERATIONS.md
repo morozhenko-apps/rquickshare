@@ -143,6 +143,14 @@ establish graphical desktop or peer-transfer acceptance. Refuse an unexpected
 provider inventory, source URL, package location, key, digest or transaction;
 never weaken verification or repeat a submission to resolve a readback failure.
 
+### Routine populated COPR updates
+
+Keep the first-submission and manual read-only verification lanes unchanged. The separate automatic update lane is disabled unless `COPR_UPDATE_ENABLED` is exactly `true`. Admit only a completed successful `Publish rQuickShare` native tag workflow of this repository, with the exact current protected `master`, annotated `native/v` tag, complete configured release pointer and text-only release metadata. A historical release is not an update catch-up candidate; in particular, the first accepted build must not be resubmitted.
+
+The writer requires the existing protected COPR environment, independent configured public signing-key fingerprint, and an exact prepared official immutable SRPM receipt. It compares the authenticated complete populated build inventory and bounded checksum-verified public RPM repository metadata using numeric version and revision ordering. Reject missing, duplicate, contradictory, same/newer or unresolved versions, active builds and a changed baseline; preserve every existing package. Recheck release, artifact identity and project state before the only permitted POST. Durable GitHub workflow/job identity and the pre-upload intent preclude replay; ambiguity requires read-only reconciliation, never another upload. A failed prior writer blocks newer updates until its source, public RPM and signed transaction are independently proved by a matching read-only recovery run.
+
+A successful submission is not verified publication. Require the exact provider source checksum, the independently observed public rebuilt RPM digest and approved signing key, and the existing disposable native signed DNF install/reinstall/removal gate using the exact tagged source. The workflow retains only the prepared public SRPM, checksum and receipt for one day; successful native acceptance deletes the exact run-owned artifact. No deploy, release promotion, tag, configuration activation, first build or provider operation is authorized merely by this source contract. Acceptance of an actual future RPM and physical desktop/peer/upgrade verification remain separate.
+
 ## Platform delivery after Linux stabilization
 
 Follow the [rollout order](RQUICKSHARE_STATUS.md#platform-rollout) and [release contract](RELEASE_CONTRACT.md). Keep new targets disabled for the current release. Introduce target checks only with the corresponding implementation and approved build capacity. Keep Linux defaults unchanged.
