@@ -2,7 +2,7 @@
 
 ## Published and candidate versions
 
-The latest verified native Linux tag is `native/v1.0.2`. The development candidate is 1.0.3-1; it is not a published release. The current priority is the Linux upgrade and release, subject to installed acceptance and separate publication approval. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
+The published native Linux release baseline is `native/v1.0.3`, available as DEB and RPM packages. Additional distribution and future releases require their own acceptance and publication approval. [Release notes](https://github.com/morozhenko-apps/rquickshare/releases) own published changes. [Open issues](https://github.com/morozhenko-apps/rquickshare/issues?q=is%3Aissue+is%3Aopen) own the actionable backlog.
 
 ## Known limitations
 
@@ -12,15 +12,15 @@ The latest verified native Linux tag is `native/v1.0.2`. The development candida
 
 ## Fedora qualification
 
-[#103](https://github.com/morozhenko-apps/rquickshare/issues/103) is a separately scoped Fedora 45 x86_64 KDE Wayland RPM candidate. It does not promote 1.0.3, invalidate the accepted DEB evidence or advance Windows/macOS portability. The native Fedora package candidate passed the source RPM and binary RPM byte/identity checks, clean installation, reinstallation, removal and offline loader verification. The exact candidate also passed an isolated real Fedora 45 Plasma Wayland session: Layer Shell, KDE StatusNotifierWatcher, D-Bus activation of both installed systemd user services, registered tray item, cold activation, Dolphin service-menu metadata and the actual Bubblewrap/Glycin preview decoder (valid and rejected input). The VM was removed after verification. Physical peer transfer, actual Dolphin send interaction, upgrade to a distinct RPM release, bundled dependency licensing review and release/provider acceptance remain separate gates. The published support matrix remains Ubuntu-only until those required checks pass.
+[#103](https://github.com/morozhenko-apps/rquickshare/issues/103) tracks remaining Fedora 45 x86_64 KDE Wayland qualification separately from the accepted DEB evidence and Windows/macOS portability. The native Fedora package candidate passed the source RPM and binary RPM byte/identity checks, clean installation, reinstallation, removal and offline loader verification. The exact candidate also passed an isolated real Fedora 45 Plasma Wayland session: Layer Shell, KDE StatusNotifierWatcher, D-Bus activation of both installed systemd user services, registered tray item, cold activation, Dolphin service-menu metadata and the actual Bubblewrap/Glycin preview decoder (valid and rejected input). The VM was removed after verification. The released 1.0.3 RPM is publicly available, including through Fedora COPR, and its signed native package transaction has been verified. Physical peer transfer, actual Dolphin send interaction, upgrade to a distinct RPM release and bundled dependency licensing review remain separate gates. Full platform support remains Ubuntu-only until those required checks pass.
 
 ## Platform rollout
 
-Only stage 0 is active. Complete the Linux release before starting portability work. Advance one stage at a time with a scoped change, the [architecture boundaries](RQUICKSHARE_ARCHITECTURE.md#portable-service-design), [acceptance matrix](RQUICKSHARE_TESTING.md#platform-rollout-acceptance) and [delivery rules](RQUICKSHARE_OPERATIONS.md#platform-delivery-after-linux-stabilization). Stages describe dependencies, not release dates or authorization to publish.
+This release branch records the published stage 0 Linux baseline; it does not establish acceptance of later portability stages. Advance one stage at a time with a scoped change, the [architecture boundaries](RQUICKSHARE_ARCHITECTURE.md#portable-service-design), [acceptance matrix](RQUICKSHARE_TESTING.md#platform-rollout-acceptance) and [delivery rules](RQUICKSHARE_OPERATIONS.md#platform-delivery-after-linux-stabilization). Stages describe dependencies, not release dates or authorization to publish.
 
 | Stage | Scope and exit condition |
 | --- | --- |
-| 0. Linux 1.0.3 | Reconcile release-only changes before promotion. Verify installed 1.0.2 migration, subsequent idle replacement, cold start and transfer regressions. Complete approved signed release and verify public DEB and APT acquisition. |
+| 0. Linux 1.0.3 | Published native Linux release, with Ubuntu DEB and Fedora RPM acquisition. Installed migration, subsequent idle replacement, cold start and transfer regressions remain the package-upgrade acceptance contract; future RPM upgrades and physical Fedora acceptance retain their separate gates. |
 | 1. Core portability | Inventory platform imports, Cargo features, build tools and dependencies. Isolate Unix file I/O and Linux-only services. Build the shared library for Linux x64, Windows x64 and macOS ARM64 without changing Linux defaults. |
 | 2. Platform contracts | Extract service ownership, storage, settings, capabilities, commands and events behind the existing Linux adapter. Pass Linux parity checks before adding another host. |
 | 3. Windows LAN | Prove two-way Quick Share with a minimal diagnostic host, safe Windows storage and physical peers. Exclude desktop polish and radios. |
@@ -35,7 +35,7 @@ Only stage 0 is active. Complete the Linux release before starting portability w
 
 ## Platform rollout addendum: external reference evaluation
 
-This supplement preserves the original stage order, scope and exit gates. Only stage 0 remains active. The [asulwer fork](https://github.com/asulwer/rquickshare) is a design and test reference, not a replacement architecture or a source for direct code imports. Its documented capabilities and source modules are not independent acceptance evidence.
+This supplement preserves the original stage order, scope and exit gates; no later platform is released by this branch. The [asulwer fork](https://github.com/asulwer/rquickshare) is a design and test reference, not a replacement architecture or a source for direct code imports. Its documented capabilities and source modules are not independent acceptance evidence.
 
 | Applicable stage | Additional evaluation |
 | --- | --- |
@@ -56,4 +56,4 @@ Before selecting a replacement, inventory current API usage including forced re-
 
 ## Validation state
 
-Stages 1–10 have no acceptance evidence for this rollout. No new platform or protocol is supported by this plan. Track the current gate and remaining risks here when evidence changes. Broader Mode B coverage and upstream maintenance limitations remain open. Prior 1.0.1 stable checks and owner-reported installed smoke acceptance do not establish later release readiness. Keep the residual coverage audit separate from release acceptance. See [Testing](RQUICKSHARE_TESTING.md) and the [Release Contract](RELEASE_CONTRACT.md).
+This release branch does not establish acceptance of stages 1–10. No new platform or protocol is supported by this plan. Track the current gate and remaining risks here when evidence changes. Broader Mode B coverage and upstream maintenance limitations remain open. Prior 1.0.1 stable checks and owner-reported installed smoke acceptance do not establish later release readiness. Keep the residual coverage audit separate from release acceptance. See [Testing](RQUICKSHARE_TESTING.md) and the [Release Contract](RELEASE_CONTRACT.md).
