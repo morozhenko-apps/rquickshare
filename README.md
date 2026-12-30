@@ -24,11 +24,12 @@ Compatibility depends on the other device, its Quick Share implementation, permi
 
 ## Install
 
-The current native build is available as a **DEB package for Ubuntu 26.04 on x86-64 (amd64)**.
+The current native Linux release is available for x86-64 as:
+
+- **[Download DEB for Ubuntu 26.04 (amd64)](https://morozhenko.com/rquickshare/install/linux)** — the established supported platform.
+- **[Download RPM for Fedora 45 (x86_64)](https://morozhenko.com/rquickshare/install/linux?format=rpm)** — also published through Fedora COPR. Signed installation, reinstallation and removal have been verified; full peer-transfer and future RPM-upgrade acceptance remain pending.
 
 **Desktop requirements:** KDE Plasma with a Wayland session and Layer Shell support. X11 sessions and standard GNOME sessions are not supported. Other Linux distributions and desktop environments have not been officially validated. The `--preview` option is for UI review only, not for sending or receiving files.
-
-**[Download rQuickShare Native for Linux](https://morozhenko.com/rquickshare/install/linux)**
 
 After installation, open rQuickShare Native and make sure the required nearby discovery and connectivity permissions are enabled on both devices. Choose a compatible Android device and send a file or some text. Check the sender before accepting an incoming request.
 
