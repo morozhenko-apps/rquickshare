@@ -4,7 +4,7 @@
 
 rQuickShare is an independently maintained nearby-sharing client based on [Martichou/rquickshare](https://github.com/Martichou/rquickshare), distributed under GPL-3.0 with upstream attribution. Preserve one product identity and avoid replacing unrelated upstream packages.
 
-The supported native package is Ubuntu 26.04 amd64 with KDE Plasma Wayland and Layer Shell. Android Quick Share devices are sharing peers, not an additional rQuickShare platform. Other distributions, X11, standard GNOME, Windows and macOS are not supported releases. The preview mode is a UI fixture, not a transfer client.
+The established supported native platform is Ubuntu 26.04 amd64 with KDE Plasma Wayland and Layer Shell. A Fedora 45 x86_64 RPM is also published, with signed installation, reinstallation, removal and isolated KDE Wayland desktop integration verified; full peer-transfer and distinct future RPM-upgrade acceptance remain pending. Android Quick Share devices are sharing peers, not an additional rQuickShare platform. Other distributions, X11, standard GNOME, Windows and macOS are not supported releases. The preview mode is a UI fixture, not a transfer client.
 
 ## User-facing behavior
 
